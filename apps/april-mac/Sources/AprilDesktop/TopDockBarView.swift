@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct TopDockBarView: View {
@@ -10,6 +11,8 @@ struct TopDockBarView: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            WindowControls()
+
             HStack(spacing: 2) {
                 ChromeIconButton(system: "sidebar.left", help: "Toggle sidebar  ⌘\\") {
                     withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.sidebarVisible.toggle() }
@@ -23,7 +26,6 @@ struct TopDockBarView: View {
                 }
                 .disabled(!app.canGoForward)
             }
-            .padding(.leading, 78)
 
             Spacer(minLength: 4)
 
@@ -59,6 +61,7 @@ struct TopDockBarView: View {
                 }
             }
         }
+        .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(height: 52)
         .background(Theme.sidebar)
@@ -144,6 +147,56 @@ struct TopDockBarView: View {
         case .learning: !app.lessons.isEmpty
         default: false
         }
+    }
+}
+
+/// Window controls drawn into the dock: 14pt, vertically centred in the 52pt
+/// bar. Native titlebar buttons are hidden in `WindowProbeView`.
+private struct WindowControls: View {
+    @Environment(\.controlActiveState) private var activeState
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            dot(0xFF5F57, symbol: "xmark", label: "Close") {
+                WindowRef.shared.window?.performClose(nil)
+            }
+            dot(0xFEBC2E, symbol: "minus", label: "Minimize") {
+                WindowRef.shared.window?.miniaturize(nil)
+            }
+            dot(0x28C840, symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom or full screen") {
+                guard let window = WindowRef.shared.window else { return }
+                if NSEvent.modifierFlags.contains(.option) {
+                    window.zoom(nil)
+                } else {
+                    window.toggleFullScreen(nil)
+                }
+            }
+        }
+        .opacity(activeState == .inactive ? 0.5 : 1)
+        .onHover { hovering = $0 }
+        .animation(Motion.fade, value: hovering)
+        .animation(Motion.fade, value: activeState)
+    }
+
+    private func dot(_ hex: UInt32, symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(Color(hex: hex))
+                if hovering {
+                    Image(systemName: symbol)
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.55))
+                }
+            }
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.10), lineWidth: 1))
+            .frame(width: 14, height: 14)
+            .frame(width: 20, height: 20)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
     }
 }
 

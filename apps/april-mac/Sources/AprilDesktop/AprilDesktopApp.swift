@@ -91,6 +91,12 @@ enum ClientSelfCheck {
     }
 }
 
+@MainActor
+final class WindowRef {
+    static let shared = WindowRef()
+    weak var window: NSWindow?
+}
+
 final class WindowProbeView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -102,6 +108,13 @@ final class WindowProbeView: NSView {
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 980, height: 640)
         window.backgroundColor = .windowBackgroundColor
+
+        // The dock draws its own 14pt controls; the system ones would sit in
+        // the 28pt titlebar strip instead of centring in the 52pt bar.
+        WindowRef.shared.window = window
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(type)?.isHidden = true
+        }
 
         // SwiftUI restores the last frame; a display change can leave that frame
         // fully off-screen. Center only when no screen shows a usable slice.
