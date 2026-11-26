@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 
 
 def main(argv=None) -> int:
@@ -22,14 +23,35 @@ def main(argv=None) -> int:
     os.environ["APRIL_LOG_LEVEL"] = args.log_level
 
     if args.api:
-        import uvicorn
+        try:
+            import uvicorn
 
-        from ..api.app import create_app
+            from ..api.app import create_app
 
-        uvicorn.run(create_app(), host=args.host, port=args.port)
+            app = create_app()
+        except ImportError as exc:
+            print(
+                f"This Python is missing the API dependencies ({exc}).\n"
+                "Use the project venv:\n"
+                "  .venv/bin/python -m april.cli.main --api\n"
+                "or install them: pip install -r requirements.txt",
+                file=sys.stderr,
+            )
+            return 1
+        uvicorn.run(app, host=args.host, port=args.port)
         return 0
 
-    from .tui import APRILApp
+    try:
+        from .tui import APRILApp
+    except ImportError as exc:
+        print(
+            f"This Python is missing the TUI dependencies ({exc}).\n"
+            "Use the project venv:\n"
+            "  .venv/bin/python -m april.cli.main\n"
+            "or install them: pip install -r requirements.txt",
+            file=sys.stderr,
+        )
+        return 1
 
     APRILApp().run()
     return 0
