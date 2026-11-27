@@ -166,6 +166,25 @@ def _check_llm() -> None:
     assert reply.tool_calls[0].name == "echo"
     assert json.loads(reply.tool_calls[0].arguments) == {"text": "hi"}
     assert reply.usage["total_tokens"] == 5
+    native = ollama._messages(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text": "hi"}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "hi"},
+        ]
+    )
+    assert native[0]["tool_calls"][0]["function"]["arguments"] == {"text": "hi"}
+    assert "id" not in native[0]["tool_calls"][0]
+    assert native[1]["tool_name"] == "echo"
     print("ok: ollama native payload")
 
 

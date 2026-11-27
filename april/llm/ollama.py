@@ -22,10 +22,53 @@ class OllamaModel:
         self.host = host[: -len("/v1")] if host.endswith("/v1") else host
         self.timeout = timeout
 
+    def _messages(self, messages: list[dict]) -> list[dict]:
+        """Rewrites OpenAI-style tool messages into Ollama's native shape.
+
+        Native ``arguments`` are an object, calls carry no ``id``/``type``, and a
+        tool result names its tool instead of referencing a call id.
+        """
+        out: list[dict] = []
+        names: dict[str, str] = {}
+        for message in messages:
+            role = message.get("role")
+            calls = message.get("tool_calls")
+            if role == "assistant" and calls:
+                native = []
+                for call in calls:
+                    fn = call.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except (TypeError, ValueError):
+                        args = {}
+                    names[call.get("id", "")] = fn.get("name", "")
+                    native.append(
+                        {"function": {"name": fn.get("name", ""), "arguments": args}}
+                    )
+                out.append(
+                    {
+                        "role": "assistant",
+                        "content": message.get("content") or "",
+                        "tool_calls": native,
+                    }
+                )
+            elif role == "tool":
+                row = {
+                    "role": "tool",
+                    "content": message.get("content") or "",
+                }
+                name = names.get(message.get("tool_call_id", ""))
+                if name:
+                    row["tool_name"] = name
+                out.append(row)
+            else:
+                out.append(message)
+        return out
+
     def _payload(self, req: ChatRequest, stream: bool) -> dict:
         payload = {
             "model": req.model,
-            "messages": req.messages,
+            "messages": self._messages(req.messages),
             "stream": stream,
             "options": {"temperature": req.temperature},
         }
