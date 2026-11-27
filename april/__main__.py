@@ -143,6 +143,31 @@ def _check_llm() -> None:
     assert deltas[-1].finish_reason == "stop"
     print("ok: stream")
 
+    from april.llm.ollama import OllamaModel
+
+    ollama = OllamaModel("http://localhost:11434/v1")
+    assert ollama.host == "http://localhost:11434", ollama.host
+    assert "think" not in ollama._payload(_request(), False)
+    off = ChatRequest(model="m", messages=[], think=False)
+    assert ollama._payload(off, False)["think"] is False
+    reply = ollama._reply(
+        {
+            "message": {
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "echo", "arguments": {"text": "hi"}}}
+                ],
+            },
+            "prompt_eval_count": 3,
+            "eval_count": 2,
+            "done": True,
+        }
+    )
+    assert reply.tool_calls[0].name == "echo"
+    assert json.loads(reply.tool_calls[0].arguments) == {"text": "hi"}
+    assert reply.usage["total_tokens"] == 5
+    print("ok: ollama native payload")
+
 
 def _check_events() -> None:
     bus = EventBus(max_history=10)

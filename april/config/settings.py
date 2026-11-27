@@ -15,6 +15,7 @@ class Settings:
     model: str
     api_key: str
     api_base_url: str
+    llm: str = "openai"
     persona: str = ""
     memory_db_path: str = "./data/april_memory.db"
     workspace: str = "."
@@ -32,6 +33,8 @@ class Settings:
             model=os.getenv("OPENAI_MODEL", "gemma4:31b-cloud"),
             api_key=os.getenv("OPENAI_API_KEY", ""),
             api_base_url=os.getenv("OPENAI_API_BASE_URL", ""),
+            llm=os.getenv("APRIL_LLM", "").strip().lower()
+            or ("ollama" if ":11434" in os.getenv("OPENAI_API_BASE_URL", "") else "openai"),
             persona=os.getenv("APRIL_PERSONA", "").strip(),
             memory_db_path=os.getenv("APRIL_MEMORY_DB", "./data/april_memory.db"),
             workspace=os.getenv("APRIL_WORKSPACE", "."),

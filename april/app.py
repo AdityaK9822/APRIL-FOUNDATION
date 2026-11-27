@@ -11,6 +11,7 @@ from .learning.engine import Engine
 from .learning.lessons import FileLessonStore
 from .learning.proposer import Proposer
 from .learning.target import DeviceTarget, MemoryTarget, WorkflowTarget
+from .llm.ollama import OllamaModel
 from .llm.openai import OpenAIModel
 from .memory.extract import MemoryExtractor
 from .memory.sqlite import SQLiteMemory
@@ -30,7 +31,10 @@ def build(
     adapter=None,
 ) -> Runtime:
     workspace_path = Path(workspace or settings.workspace or ".")
-    model = OpenAIModel(settings.api_key, settings.api_base_url)
+    if settings.llm == "ollama":
+        model = OllamaModel(settings.api_base_url)
+    else:
+        model = OpenAIModel(settings.api_key, settings.api_base_url)
     memory = SQLiteMemory(memory_db_path or settings.memory_db_path)
     persona = resolve(settings.persona or "april", FileProfiles(profiles_dir))
 

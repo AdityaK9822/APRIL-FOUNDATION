@@ -65,7 +65,13 @@ class Runtime:
             "estimated_cost_usd": 0.0,
         }
 
-    def respond(self, user_input: str, session_id: str = "default") -> str:
+    def respond(
+        self,
+        user_input: str,
+        session_id: str = "default",
+        *,
+        think: bool | None = None,
+    ) -> str:
         submitted = self.tools.fire_hook(
             HookEvent.USER_PROMPT_SUBMIT, {"prompt": user_input}
         )
@@ -85,6 +91,7 @@ class Runtime:
                     messages=messages,
                     tools=tool_schemas,
                     temperature=self.persona.temperature,
+                    think=think,
                 )
             )
             self._record_usage(reply.usage)

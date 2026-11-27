@@ -13,12 +13,16 @@ class APRILApp(App):
     #log { height: 1fr; border: round $accent; }
     #prompt { dock: bottom; }
     """
-    BINDINGS = [("ctrl+c", "quit", "Quit")]
+    BINDINGS = [
+        ("ctrl+c", "quit", "Quit"),
+        ("ctrl+t", "toggle_think", "Think"),
+    ]
 
     def __init__(self, runtime=None):
         super().__init__()
         self._runtime = runtime
         self.transcript: list[str] = []
+        self.think = False
 
     @property
     def runtime(self):
@@ -35,6 +39,10 @@ class APRILApp(App):
         yield Input(placeholder="Ask APRIL...", id="prompt")
         yield Footer()
 
+    def action_toggle_think(self) -> None:
+        self.think = not self.think
+        self.notify(f"Thinking {'on' if self.think else 'off'}")
+
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         text = event.value.strip()
         prompt = self.query_one("#prompt", Input)
@@ -45,7 +53,9 @@ class APRILApp(App):
         log.write(f"You: {text}")
         self.transcript.append(f"You: {text}")
         try:
-            reply = await asyncio.to_thread(self.runtime.respond, text)
+            reply = await asyncio.to_thread(
+                self.runtime.respond, text, think=self.think
+            )
         except Exception as exc:
             reply = f"Error: {exc}"
         log.write(f"APRIL: {reply}")

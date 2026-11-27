@@ -1,0 +1,88 @@
+"""Native Ollama adapter for the Model seam.
+
+Ollama's OpenAI-compatible ``/v1`` route ignores the ``think`` flag; the native
+``/api/chat`` route honours it, which is how the UI turns reasoning off.
+
+Stdlib only, so the adapter costs no dependency.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import AsyncIterator
+from urllib.request import Request, urlopen
+
+from .base import ChatReply, ChatRequest, Delta, ToolCall
+
+
+class OllamaModel:
+    def __init__(self, base_url: str = "http://localhost:11434", *, timeout=None):
+        host = (base_url or "http://localhost:11434").rstrip("/")
+        self.host = host[: -len("/v1")] if host.endswith("/v1") else host
+        self.timeout = timeout
+
+    def _payload(self, req: ChatRequest, stream: bool) -> dict:
+        payload = {
+            "model": req.model,
+            "messages": req.messages,
+            "stream": stream,
+            "options": {"temperature": req.temperature},
+        }
+        # Only ``false`` is sent: models that cannot think reject a ``true`` flag,
+        # and omitting it keeps the model's own default.
+        if req.think is False:
+            payload["think"] = False
+        if req.tools:
+            payload["tools"] = req.tools
+        if req.response_format:
+            fmt = req.response_format
+            schema = fmt.get("json_schema") if isinstance(fmt, dict) else None
+            payload["format"] = (schema or {}).get("schema", "json")
+        return payload
+
+    def _reply(self, data: dict) -> ChatReply:
+        message = data.get("message") or {}
+        prompt = int(data.get("prompt_eval_count") or 0)
+        completion = int(data.get("eval_count") or 0)
+        return ChatReply(
+            text=message.get("content") or "",
+            tool_calls=[
+                ToolCall(
+                    id=call.get("id") or f"call_{index}",
+                    name=(call.get("function") or {}).get("name", ""),
+                    arguments=json.dumps(
+                        (call.get("function") or {}).get("arguments") or {}
+                    ),
+                )
+                for index, call in enumerate(message.get("tool_calls") or [])
+            ],
+            usage={
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": prompt + completion,
+            },
+            finish_reason=data.get("done_reason")
+            or ("stop" if data.get("done", True) else None),
+        )
+
+    def complete(self, req: ChatRequest) -> ChatReply:
+        request = Request(
+            f"{self.host}/api/chat",
+            data=json.dumps(self._payload(req, False)).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=self.timeout) as response:
+            return self._reply(json.load(response))
+
+    async def stream(self, req: ChatRequest) -> AsyncIterator[Delta]:
+        """One delta carrying the whole answer.
+
+        shortcut: the runtime's only consumer of ``stream`` is the offline
+        self-check; the native route has no stdlib async reader. Upgrade to a
+        line-by-line reader if a front door starts streaming Ollama directly.
+        """
+        reply = await asyncio.to_thread(self.complete, req)
+        if reply.text:
+            yield Delta(text=reply.text)
+        yield Delta(usage=reply.usage, finish_reason=reply.finish_reason or "stop")

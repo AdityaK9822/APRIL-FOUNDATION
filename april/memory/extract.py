@@ -98,6 +98,8 @@ class MemoryExtractor:
                     messages=[{"role": "system", "content": prompt}],
                     temperature=0.3,
                     response_format={"type": "json_object"},
+                    # Extraction is a JSON chore; reasoning only adds latency.
+                    think=False,
                 )
             )
             result = json.loads(reply.text)

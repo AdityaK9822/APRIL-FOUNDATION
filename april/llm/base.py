@@ -32,6 +32,9 @@ class ChatRequest:
     temperature: float = 0.7
     tools: list[dict] | None = None
     response_format: dict | None = None
+    # ``False`` asks a reasoning model to skip its thinking; ``None`` keeps the
+    # provider's default.
+    think: bool | None = None
 
 
 @dataclass

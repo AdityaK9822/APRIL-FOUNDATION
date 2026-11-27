@@ -30,6 +30,7 @@ def create_app(runtime=None, *, registry=None, patterns=None):
     class ChatIn(BaseModel):
         message: str
         session_id: Optional[str] = None
+        think: Optional[bool] = None
 
     class SessionIn(BaseModel):
         session_id: Optional[str] = None
@@ -155,7 +156,7 @@ def create_app(runtime=None, *, registry=None, patterns=None):
             yield 'event: chat.started\ndata: {"status": "started"}\n\n'
             try:
                 reply = await asyncio.to_thread(
-                    runtime.respond, body.message, session_id
+                    runtime.respond, body.message, session_id, think=body.think
                 )
                 yield (
                     "event: message.delta\ndata: "
