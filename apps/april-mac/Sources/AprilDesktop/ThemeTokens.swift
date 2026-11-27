@@ -19,10 +19,9 @@ enum Theme {
     static let bodyText = adaptive(0x3F3F46, 0xC9C9CE)
     static let muted = adaptive(0x52525B, 0xA1A1AA)
 
-    /// The only hue in the system. Royal purple is the project's single
-    /// chromatic note: bright enough to mark live state and actions on black,
-    /// deep enough to read as text on white.
-    static let accent = adaptive(0x7C3AED, 0xA78BFA)
+    /// The only hue in the system: amethyst. #7B3FA0 clears AA as text on
+    /// white; #B98FE8 is the same stone under black.
+    static let accent = adaptive(0x7B3FA0, 0xB98FE8)
     static let onAccent = adaptive(0xFFFFFF, 0x09090B)
 
     static var accentSoft: Color { accent.opacity(0.12) }
