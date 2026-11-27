@@ -7,23 +7,23 @@ import SwiftUI
 /// views (NSTextView, NSVisualEffectView) and SwiftUI resolve the same value
 /// when the appearance flips — no theme object to thread through the tree.
 enum Theme {
-    static let canvas = adaptive(0xF8F9FA, 0x16171A)
-    static let sidebar = adaptive(0xEFEFF2, 0x1D1F23)
-    static let card = adaptive(0xFFFFFF, 0x24262B)
-    static let hover = adaptive(0xE4E5E9, 0x2D3037)
-    static let pill = adaptive(0xECECEF, 0x282A30)
-    static let hairline = adaptive(0xD4D6DC, 0x353841)
+    static let canvas = adaptive(0xFFFFFF, 0x000000)
+    static let sidebar = adaptive(0xF7F7F8, 0x000000)
+    static let card = adaptive(0xFFFFFF, 0x0D0D0F)
+    static let hover = adaptive(0xF0F0F2, 0x17171A)
+    static let pill = adaptive(0xF4F4F5, 0x141416)
+    static let hairline = adaptive(0xE4E4E7, 0x26262A)
     /// 3:1 against both the field fill and the card, per WCAG 1.4.11.
-    static let inputBorder = adaptive(0x82858D, 0x767A84)
-    static let ink = adaptive(0x111215, 0xF5F6F8)
-    static let bodyText = adaptive(0x3A3D45, 0xC4C7D0)
-    static let muted = adaptive(0x5C606B, 0x9CA0AC)
+    static let inputBorder = adaptive(0x878792, 0x70707A)
+    static let ink = adaptive(0x09090B, 0xFAFAFA)
+    static let bodyText = adaptive(0x3F3F46, 0xC9C9CE)
+    static let muted = adaptive(0x52525B, 0xA1A1AA)
 
-    /// The only hue in the system. Instrument teal reads as signal and
-    /// measurement, stays calm over long sessions, and clears AA on both
-    /// black and white surfaces.
-    static let accent = adaptive(0x0F766E, 0x2DD4BF)
-    static let onAccent = adaptive(0xFFFFFF, 0x0A0A0B)
+    /// The only hue in the system. Royal purple is the project's single
+    /// chromatic note: bright enough to mark live state and actions on black,
+    /// deep enough to read as text on white.
+    static let accent = adaptive(0x7C3AED, 0xA78BFA)
+    static let onAccent = adaptive(0xFFFFFF, 0x09090B)
 
     static var accentSoft: Color { accent.opacity(0.12) }
 
