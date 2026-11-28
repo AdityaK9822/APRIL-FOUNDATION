@@ -280,3 +280,63 @@ def test_learning_intake_admits_and_learns(tmp_path):
     assert "learned fact" in store.recall("learned")[0].content["text"]
     assert records[1]["admitted"] is False
     assert records[1]["reason"] == "empty evidence"
+
+
+def test_learning_intake_data_authors_workflow(tmp_path):
+    """Channel 2: data → authored workflow → engine pass → lesson."""
+    model = FakeModel(
+        [
+            ChatReply(text="# Workflow\n\n1. Parse the export.\n2. Reconcile."),
+            ChatReply(
+                text='{"workflow": "# Workflow\\n\\n1. Parse.\\n2. Reconcile including negatives."}'
+            ),
+        ]
+    )
+    runtime = Runtime(
+        model,
+        "test",
+        InMemoryMemoryStore(),
+        Persona(
+            name="test",
+            system_text="You are a test.",
+            guardrails="",
+            temperature=0.2,
+            source="test",
+        ),
+        Toolset([BuiltinSource(workspace=tmp_path)]),
+        EventBus(),
+        FakeDevices(),
+        learn_targets=(),
+        intake=DryIntakeJudge(),
+        lessons=InMemoryLessonStore(),
+        workflows_root=tmp_path / "workflows",
+    )
+    client = TestClient(
+        create_app(
+            runtime,
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+
+    assert (
+        client.post("/api/learning/intake/data", json={"data": "  "}).status_code == 422
+    )
+
+    result = client.post(
+        "/api/learning/intake/data",
+        json={"data": "date,amount\n2026-01-01,-5\n", "title": "reconcile"},
+    ).json()
+    assert result["admitted"] is True
+    assert "negatives" in result["workflow"]
+    assert Path(result["path"]).is_file()
+    assert result["lesson"]["cue"]
+
+    # A secret in the data is refused before any model call.
+    before = len(model.requests)
+    refused = client.post(
+        "/api/learning/intake/data",
+        json={"data": "api_key = hunter2secret99"},
+    ).json()
+    assert refused["admitted"] is False
+    assert len(model.requests) == before

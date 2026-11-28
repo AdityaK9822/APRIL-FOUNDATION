@@ -35,6 +35,18 @@ _MISSION = (
     '"tags": ["..."]}'
 )
 
+# Channel 2 asks a different question: raw data IS the input, so the chat
+# criteria ("conversation pattern") would reject every dataset.
+_MISSION_DATA = (
+    "You are the intake gate for APRIL's learning engine. You receive data a "
+    "user wants turned into a reusable workflow.\n"
+    "Admit it when the data contains content a workflow can act on: records, "
+    "exports, logs, schemas, examples, or a described task. Reject only empty, "
+    "incoherent, or purely social content with nothing to automate.\n"
+    'Answer with JSON only: {"admitted": true|false, "reason": "...", '
+    '"tags": ["..."]}'
+)
+
 _JSON = re.compile(r"\{.*\}", re.S)
 
 
@@ -66,7 +78,9 @@ def pre_gate(evidence: str) -> Admission | None:
 
 @runtime_checkable
 class IntakeJudge(Protocol):
-    def judge(self, evidence: str, *, session_id: str = "") -> Admission: ...
+    def judge(
+        self, evidence: str, *, session_id: str = "", kind: str = "session"
+    ) -> Admission: ...
 
 
 def _parse(text: str, session_id: str) -> Admission:
@@ -103,17 +117,20 @@ class ModelIntakeJudge:
         self.model_name = model_name
         self.shared = bool(shared)
 
-    def judge(self, evidence: str, *, session_id: str = "") -> Admission:
+    def judge(
+        self, evidence: str, *, session_id: str = "", kind: str = "session"
+    ) -> Admission:
         refused = pre_gate(evidence)
         if refused is not None:
             refused.session_id = session_id
             return refused
+        mission = _MISSION_DATA if kind == "data" else _MISSION
         reply: ChatReply = self.model.complete(
             ChatRequest(
                 model=self.model_name,
                 temperature=0.2,
                 messages=[
-                    {"role": "system", "content": _MISSION},
+                    {"role": "system", "content": mission},
                     {"role": "user", "content": str(evidence)[:EVIDENCE_MAX]},
                 ],
             )
@@ -124,7 +141,9 @@ class ModelIntakeJudge:
 class DryIntakeJudge:
     """Offline structural stand-in: pre-gates only, then a structural admission."""
 
-    def judge(self, evidence: str, *, session_id: str = "") -> Admission:
+    def judge(
+        self, evidence: str, *, session_id: str = "", kind: str = "session"
+    ) -> Admission:
         refused = pre_gate(evidence)
         if refused is not None:
             refused.session_id = session_id

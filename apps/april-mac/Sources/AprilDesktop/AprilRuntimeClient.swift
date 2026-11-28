@@ -158,8 +158,22 @@ struct IntakeDecision: Sendable {
     var lessons: [String] = []
 }
 
+struct WorkflowIntakeResult: Sendable {
+    var admitted = false
+    var reason = ""
+    var workflow = ""
+    var path = ""
+}
+
 private struct IntakeEnvelope: Decodable {
     let records: [IntakeRecord]
+}
+
+private struct WorkflowIntakeRow: Decodable {
+    let admitted: Bool?
+    let reason: String?
+    let workflow: String?
+    let path: String?
 }
 
 private struct IntakeRecord: Decodable {
@@ -345,6 +359,18 @@ final class AprilRuntimeClient {
             "/api/learning/intake/session", json: ["session_ids": [sessionID]]
         )
         return envelope.records.first?.decision ?? IntakeDecision(sessionID: sessionID)
+    }
+
+    func learnFromData(data: String, title: String) async throws -> WorkflowIntakeResult {
+        let row: WorkflowIntakeRow = try await post(
+            "/api/learning/intake/data", json: ["data": data, "title": title]
+        )
+        return WorkflowIntakeResult(
+            admitted: row.admitted ?? false,
+            reason: row.reason ?? "",
+            workflow: row.workflow ?? "",
+            path: row.path ?? ""
+        )
     }
 
     func fetchLearningSettings() async throws -> LearningSettings {

@@ -420,7 +420,7 @@ class Runtime:
         if self.intake is None:
             record["reason"] = "no intake judge configured"
             return record
-        admission = self.intake.judge(data)
+        admission = self.intake.judge(data, kind="data")
         self.events.emit_status(
             "intake",
             {

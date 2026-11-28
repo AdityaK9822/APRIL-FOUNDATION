@@ -5,6 +5,7 @@ struct ComposerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 48
     @State private var modelPickerOpen = false
+    @State private var intelligenceOpen = false
     @State private var availableModels: [String] = []
     @State private var pullName = ""
     @State private var modelStatus: String?
@@ -313,15 +314,11 @@ struct ComposerView: View {
             }
             .task { availableModels = (try? await app.client.fetchModels()) ?? [] }
 
-            Button {
-                let levels = ["off", "low", "medium", "high"]
-                let idx = levels.firstIndex(of: app.thinkLevel) ?? 0
-                app.thinkLevel = levels[(idx + 1) % levels.count]
-            } label: {
+            Button { intelligenceOpen.toggle() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "brain.head.profile")
                         .font(.system(size: 13))
-                    Text(app.thinkLevel == "off" ? "Think" : "Think: \(app.thinkLevel)")
+                    Text(app.thinkLevel == "off" ? "Intelligence" : "Intelligence: \(app.thinkLevel)")
                         .font(Typeface.micro)
                 }
                 .foregroundStyle(app.thinkLevel == "off" ? Theme.muted : Theme.accent)
@@ -336,8 +333,31 @@ struct ComposerView: View {
                 )
             }
             .buttonStyle(TactileButtonStyle())
-            .help("Cycle thinking level: off → low → medium → high")
-            .accessibilityLabel("Thinking level")
+            .popover(isPresented: $intelligenceOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Intelligence (thinking level)").font(Typeface.uiMedium).foregroundStyle(Theme.ink)
+                    ForEach(["off", "low", "medium", "high"], id: \.self) { level in
+                        Button {
+                            app.thinkLevel = level
+                        } label: {
+                            HStack {
+                                Text(level.capitalized).font(Typeface.micro).foregroundStyle(Theme.bodyText)
+                                Spacer()
+                                if app.thinkLevel == level {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                                }
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(app.thinkLevel == level ? Theme.accent.opacity(0.12) : .clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+                .frame(width: 200)
+            }
+            .help("Set the model's thinking level")
+            .accessibilityLabel("Intelligence level")
             .accessibilityValue(app.thinkLevel)
 
             Button { app.configOpen = true } label: {

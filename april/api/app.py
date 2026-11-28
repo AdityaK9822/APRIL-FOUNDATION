@@ -69,6 +69,10 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
     class IntakeIn(BaseModel):
         session_ids: list[str]
 
+    class DataIn(BaseModel):
+        data: str
+        title: Optional[str] = None
+
     class LearningIn(BaseModel):
         passive_learning: Optional[bool] = None
 
@@ -521,6 +525,14 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         if not body.session_ids:
             raise HTTPException(status_code=422, detail="session_ids is required")
         return {"records": _runtime().intake_sessions(body.session_ids)}
+
+    @app.post("/api/learning/intake/data")
+    def learning_intake_data(body: DataIn) -> dict:
+        if not body.data.strip():
+            raise HTTPException(status_code=422, detail="data is required")
+        return _runtime().learn_workflow_from_data(
+            body.data, title=body.title or ""
+        )
 
     @app.get("/api/settings/learning")
     def learning_settings() -> dict:

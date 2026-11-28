@@ -23,6 +23,42 @@ struct FeatureScaffold<Content: View>: View {
     }
 }
 
+/// Native split: a fixed source rail and one focused, scrolling detail pane.
+struct SplitScaffold<Sidebar: View, Detail: View>: View {
+    let title: String
+    let subtitle: String
+    var badge: String?
+    @ViewBuilder var sidebar: () -> Sidebar
+    @ViewBuilder var detail: () -> Detail
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: title, subtitle: subtitle, badge: badge)
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+                .padding(.bottom, 12)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+
+            HStack(spacing: 0) {
+                sidebar()
+                    .frame(width: 260)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        detail()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+}
+
 struct RouteMissingCard: View {
     let route: String
     let detail: String
@@ -56,73 +92,114 @@ private struct PanelCard<Content: View>: View {
 
 struct BodyTabView: View {
     @Environment(AppState.self) private var app
-    private let columns = [GridItem(.adaptive(minimum: 300), spacing: 12)]
+    @State private var selectedID: String?
+
+    private var selectedDevice: ESP32DeviceNode? {
+        app.devices.first { $0.id == selectedID }
+    }
 
     var body: some View {
-        FeatureScaffold(
-            title: "Body",
-            subtitle: "Networked physical devices · april/body",
-            badge: "READ-ONLY"
-        ) {
-            if app.devices.isEmpty {
+        if app.devices.isEmpty {
+            FeatureScaffold(
+                title: "Body",
+                subtitle: "Networked physical devices · april/body",
+                badge: "READ-ONLY"
+            ) {
                 RouteMissingCard(
                     route: "GET /api/body",
                     detail: "Runtime.device_status() exists, but no route exposes it. Live mode does not invent device state; this tab stays empty until the route lands."
                 )
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                    ForEach(app.devices) { device in
-                        DeviceCard(device: device)
-                    }
-                }
             }
+        } else {
+            SplitScaffold(
+                title: "Body",
+                subtitle: "Networked physical devices · april/body",
+                badge: "READ-ONLY"
+            ) {
+                SourceRail {
+                    Text("\(app.devices.filter(\.online).count) online · \(app.devices.filter { !$0.online }.count) offline")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
 
-            HStack(alignment: .top, spacing: 24) {
-                PanelCard(title: "Runtime events", trailing: "\(app.deviceEvents.count) recent") {
-                    if app.deviceEvents.isEmpty {
-                        Text("No telemetry events on the bus yet.")
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.muted)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(app.deviceEvents.suffix(8).reversed())) { event in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(event.type)
-                                        .font(Typeface.metaMedium)
-                                        .foregroundStyle(event.type == "telemetry" ? Theme.accent : Theme.muted)
-                                        .frame(width: 62, alignment: .leading)
-                                    Text(event.message)
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.bodyText)
-                                        .lineLimit(2)
-                                    Spacer()
-                                    Text(Self.time(event.date))
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.muted)
-                                }
-                                .padding(.vertical, 6)
-                                if event.id != app.deviceEvents.suffix(8).last?.id {
-                                    Separator(color: Theme.hairline.opacity(0.6))
-                                }
+                    ForEach(app.devices) { device in
+                        SourceRow(selected: selectedID == device.id) {
+                            selectedID = device.id
+                        } content: {
+                            HStack(spacing: 7) {
+                                Circle()
+                                    .fill(device.online ? Theme.accent : Theme.muted)
+                                    .frame(width: 5, height: 5)
+                                Text(device.name)
+                                    .font(Typeface.meta)
+                                    .foregroundStyle(Theme.bodyText)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("risk \(device.risk)")
+                                    .font(Typeface.micro)
+                                    .foregroundStyle(device.risk == "high" ? Theme.ink : Theme.muted)
                             }
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-
-                PanelCard(title: "Actuation", trailing: "fail-closed") {
-                    VStack(spacing: 0) {
-                        ActuationRow(pin: "RELAY 26", action: "Arm relay", risk: "high")
-                        Separator()
-                        ActuationRow(pin: "SERVO 18", action: "Set angle 12°", risk: "high")
-                    }
-                    Text("april/body/esp32.py is read-only by design. No GPIO write path exists, so these controls are disabled rather than pretending a gate exists.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+            } detail: {
+                if let device = selectedDevice {
+                    DeviceCard(device: device)
+                    runtimeEvents
+                    actuation
                 }
-                .frame(width: 300)
             }
+            .onAppear {
+                if selectedDevice == nil { selectedID = app.devices.first?.id }
+            }
+        }
+    }
+
+    private var runtimeEvents: some View {
+        PanelCard(title: "Runtime events", trailing: "\(app.deviceEvents.count) recent") {
+            if app.deviceEvents.isEmpty {
+                Text("No telemetry events on the bus yet.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(app.deviceEvents.suffix(8).reversed())) { event in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(event.type)
+                                .font(Typeface.metaMedium)
+                                .foregroundStyle(event.type == "telemetry" ? Theme.accent : Theme.muted)
+                                .frame(width: 62, alignment: .leading)
+                            Text(event.message)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(2)
+                            Spacer()
+                            Text(Self.time(event.date))
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .padding(.vertical, 6)
+                        if event.id != app.deviceEvents.suffix(8).last?.id {
+                            Separator(color: Theme.hairline.opacity(0.6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var actuation: some View {
+        PanelCard(title: "Actuation", trailing: "fail-closed") {
+            VStack(spacing: 0) {
+                ActuationRow(pin: "RELAY 26", action: "Arm relay", risk: "high")
+                Separator()
+                ActuationRow(pin: "SERVO 18", action: "Set angle 12°", risk: "high")
+            }
+            Text("april/body/esp32.py is read-only by design. No GPIO write path exists, so these controls are disabled rather than pretending a gate exists.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -335,6 +412,10 @@ struct LearningTabView: View {
 
 struct WorkflowsTabView: View {
     @Environment(AppState.self) private var app
+    @State private var dataInput = ""
+    @State private var titleInput = ""
+    @State private var submitting = false
+    @State private var note: String?
     private let grid = [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)]
 
     var body: some View {
@@ -343,12 +424,52 @@ struct WorkflowsTabView: View {
             subtitle: "Pipelines, subagents, and routines",
             badge: "PREVIEW"
         ) {
-            Callout(
-                icon: "arrow.triangle.branch",
-                title: "No workflow engine",
-                code: "POST /api/workflows/run",
-                detail: "There is no workflow engine in build() and no route to start one. The cards below are fixtures that describe intended pipelines; nothing executes."
-            )
+            PanelCard(title: "Learn from data", trailing: "INTAKE") {
+                Text("Paste data in any format. The model authors a workflow from it, the engine refines it, and the lesson goes to the library. Cards below are fixtures; nothing executes yet.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                TextField("Workflow title (optional)", text: $titleInput)
+                    .textFieldStyle(.plain)
+                    .font(Typeface.ui)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Workflow title")
+                    .fieldStyle()
+
+                TextEditor(text: $dataInput)
+                    .font(Typeface.mono)
+                    .foregroundStyle(Theme.ink)
+                    .frame(minHeight: 110)
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .fill(Theme.pill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                    )
+                    .accessibilityLabel("Data to learn from")
+
+                HStack(spacing: 10) {
+                    AprilButton(
+                        variant: .primary,
+                        size: .sm,
+                        title: submitting ? "Authoring…" : "Send to learning",
+                        isDisabled: submitting
+                            || dataInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        Task { await submit() }
+                    }
+                    if let note {
+                        Text(note)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
+                }
+            }
 
             if app.workflows.isEmpty {
                 EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
@@ -412,6 +533,16 @@ struct WorkflowsTabView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func submit() async {
+        submitting = true
+        defer { submitting = false }
+        note = await app.learnWorkflow(from: dataInput, title: titleInput)
+        if note == nil {
+            dataInput = ""
+            titleInput = ""
         }
     }
 }

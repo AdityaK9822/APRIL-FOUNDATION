@@ -40,38 +40,39 @@ struct GlassSurfaceModifier: ViewModifier {
                         shape.fill(Theme.card)
                     } else {
                         VisualEffectView(material: material, blendingMode: blendingMode)
-                            .clipShape(shape)
                         shape.fill(emphasized ? Theme.glassActive : Theme.glassTint)
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    Theme.glassHighlight.opacity(emphasized ? 0.55 : 0.30),
+                                    Theme.glassHighlight.opacity(emphasized ? 0.16 : 0.07),
                                     .clear
                                 ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
                         )
                     }
                 }
+                .clipShape(shape)
             }
             .overlay {
-                shape.stroke(Theme.glassBorder, lineWidth: 0.75)
+                shape.stroke(Theme.glassBorder, lineWidth: 0.6)
             }
             .overlay {
+                // One specular edge, top only; the sides stay quiet.
                 shape.stroke(
                     LinearGradient(
-                        colors: [Theme.glassHighlight, .clear, .clear],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [Theme.glassHighlight.opacity(0.55), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
                     ),
                     lineWidth: 0.75
                 )
             }
             .shadow(
                 color: castsShadow ? Theme.glassShadow : .clear,
-                radius: castsShadow ? 20 : 0,
-                y: castsShadow ? 10 : 0
+                radius: castsShadow ? 24 : 0,
+                y: castsShadow ? 12 : 0
             )
     }
 }
@@ -757,5 +758,67 @@ struct PageHeader: View {
             }
             Spacer()
         }
+    }
+}
+
+// MARK: - Source list (native split-pane rail)
+
+/// Sidebar-material rail; the detail pane owns the canvas.
+struct SourceRail<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                content()
+            }
+            .padding(8)
+        }
+        .scrollIndicators(.hidden)
+        .background(Theme.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(width: 1)
+        }
+    }
+}
+
+/// One selectable row in a source rail: hover, selection fill, focus ring.
+struct SourceRow<Content: View>: View {
+    var selected: Bool
+    var action: () -> Void
+    @ViewBuilder var content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(selected ? Theme.hover : (hovering ? Theme.hover.opacity(0.5) : .clear))
+                )
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(Motion.fade, value: hovering)
+        }
+        .buttonStyle(.plain)
+        .focusRing()
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Group heading inside a source rail.
+struct SourceGroupLabel: View {
+    let text: String
+
+    var body: some View {
+        MicroLabel(text: text)
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
     }
 }

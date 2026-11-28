@@ -750,6 +750,27 @@ final class AppState {
         }
     }
 
+    /// Channel 2: data in any format → model-authors a workflow → engine pass.
+    /// Returns nil on success or the rejection/error reason.
+    func learnWorkflow(from data: String, title: String) async -> String? {
+        guard runtime.isLive else { return "Learning intake needs the live runtime." }
+        do {
+            let result = try await client.learnFromData(data: data, title: title)
+            logs.append(
+                RunEvent(
+                    type: "intake",
+                    message: result.admitted
+                        ? "learning: workflow authored → \(result.path)"
+                        : "learning: rejected — \(result.reason)"
+                )
+            )
+            if logs.count > 200 { logs.removeFirst(logs.count - 200) }
+            return result.admitted ? nil : result.reason
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// The passive-learning toggle: when on, admitted turns learn in the background.
     /// Local state sets synchronously; the runtime write-through is async behind it.
     func setPassiveLearning(_ value: Bool) {

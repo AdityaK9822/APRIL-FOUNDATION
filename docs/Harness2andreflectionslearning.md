@@ -433,17 +433,44 @@ deliverable states whether the run improved.
   end — cycle 1 chooses `improved: true` with a non-base tree, cycle 2's bases
   all pass, ledger exact at R=4k/P=3k. Standing self-check pin: `ok: learning
   experiment compounds offline` (34 checks total, 12 pytest).
-- **Live leg:** the native Proposer over the configured model — the first
-  real-model run of the full recursion in APRIL's history. Report at
-  `runs/experiment/experiment-report.json`.
+- **Live leg:** the native Proposer over the configured model. Two live runs
+  so far, both honest negatives and both informative: run 1 exposed a
+  measurement artifact (the demo's canned "Fixed demo harness" marker missed
+  the live model's genuinely correct fix — the property check now measures
+  "addresses negative adjustments", straight from the task prompt) and a
+  silent-success hole (sessions that burned their turn budget with no final
+  answer and no edits were recorded as successful stages; the proposer now
+  fails loudly, retries with backoff, and the stage records the fallback);
+  run 2 hit the free tier's 429 on both aggregate stages and the engine did
+  exactly the right thing — retried, fell back loudly, kept the ledger exact,
+  and reported no improvement instead of inventing one. Report at
+  `runs/experiment/experiment-report.json`. A higher-limit model (or a slower
+  cadence) is the remaining live-run requirement, not an engine change.
 
-### Phase C — Channel 2: data → workflow learning (PLANNED)
+### Phase C — Channel 2: data → workflow learning (DONE, 2026-11-28)
 
-`POST /api/learning/intake/data` (files/text in any format) → the model
-authors a workflow → the workflow becomes `Trace` evidence for the existing
-`workflow` engine (`WorkflowTarget` exists, already wired in `april/app.py`
-when an adapter is present). macOS: a "Learn from data" affordance in the
-Workflows tab. Same judge, same pre-gates, same privacy discipline.
+Data in any format → the model authors a workflow → the engine refines it →
+the workflow document and its lesson land on disk.
+
+- `WorkflowDocTarget` (`april/learning/target.py`): a one-document `Learnable`
+  target (read/edit/validate/evaluate/commit/render) with a 20k-char cap.
+- `Runtime.learn_workflow_from_data` (`april/runtime/agent.py`): judge →
+  `_author_workflow` (one model call, markdown-only mission) → the authored
+  doc committed under `runs/workflows/<timestamp>-<slug>.md` → an `Engine` pass
+  (propose/validate/commit/lesson) on the doc target → record with admission,
+  path, final workflow and lesson.
+- The judge is now **channel-aware** (`kind="session"|"data"`): the chat
+  mission asks "is this a reusable conversation pattern?", which correctly
+  rejected raw CSV; the data mission asks "can this become a workflow?".
+  Pre-gates unchanged — a secret in the payload never reaches a model call.
+- API: `POST /api/learning/intake/data` (`{data, title?}`), 422 on empty.
+- macOS: a "Learn from data" card at the top of the Workflows tab (title +
+  paste field + submit + rejection/error line), wired to the route.
+- **Verified live:** the judge admitted a real CSV with a data-appropriate
+  reason, the model authored a full workflow (inputs, config schema, steps),
+  the engine pass committed `score 1.0`, and the lesson
+  `workflow: data/workflow-…` landed. Offline pin: `ok: data → workflow
+  intake` (35 checks, 13 pytest).
 
 ### Phase D — Channel 3: reflection learning (PLANNED)
 
@@ -470,8 +497,10 @@ ordering, dead ends, verification habits.
   judge model (config-only seam, runtime model as the working default); three
   intake channels.
 - **Phase A done** (intake gate, select-to-learn, passive toggle — verified
-  live). **Phase B built** (offline compounding proven; live leg in flight).
-  **Phases C and D planned**, not started.
+  live). **Phase B built** (offline compounding proven; two live runs, both
+  honest negatives: measurement artifact and 429s, both fixed/folded in).
+  **Phase C done** (data → workflow, verified live: authored, refined,
+  committed, lesson landed). **Phase D planned.**
 - **Files changed this session:** `apps/april-mac/Sources/AprilDesktop/Models.swift`
   (session history fixes + learning actions), `SidebarView.swift` (menu item),
   `OverlaysAndModals.swift` (learning card), `AprilRuntimeClient.swift`

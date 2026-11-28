@@ -966,6 +966,51 @@ def _check_experiment() -> None:
     print("ok: learning experiment compounds offline")
 
 
+def _check_workflow_intake() -> None:
+    from april.learning.intake import DryIntakeJudge
+
+    authored = "# Workflow\n\n1. Parse the export.\n2. Reconcile entries.\n3. Report."
+    improved = (
+        "# Workflow\n\n1. Parse the export.\n"
+        "2. Reconcile entries, including negatives.\n3. Report."
+    )
+    model = FakeModel(
+        [
+            ChatReply(text=authored),
+            ChatReply(text=json.dumps({"workflow": improved})),
+        ]
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        runtime = Runtime(
+            model,
+            "test",
+            InMemoryMemoryStore(),
+            Persona(
+                name="test", system_text="x", guardrails="", temperature=0.2, source="test"
+            ),
+            Toolset([]),
+            EventBus(),
+            FakeDevices(),
+            learn_targets=(),
+            intake=DryIntakeJudge(),
+            lessons=InMemoryLessonStore(),
+            workflows_root=Path(tmp) / "workflows",
+        )
+        record = runtime.learn_workflow_from_data(
+            "date,amount\n2026-01-01,-5\n", title="reconcile export"
+        )
+        assert record["admitted"] and record["path"]
+        assert Path(record["path"]).is_file()
+        assert "negatives" in record["workflow"]  # the engine pass landed
+        assert record["lesson"] is not None
+
+        # Rejection beats the model: a secret never reaches the authoring call.
+        refused = runtime.learn_workflow_from_data("api_key = hunter2secret99")
+        assert not refused["admitted"]
+        assert len(model.requests) == 2  # author + proposal only
+    print("ok: data → workflow intake")
+
+
 def _check_body() -> None:
     fake = FakeDevices({"esp": {"temperature": 21.5}})
     assert fake.devices()[0].id == "esp"
@@ -1277,6 +1322,7 @@ def main() -> int:
     _check_learning()
     _check_intake()
     _check_experiment()
+    _check_workflow_intake()
     _check_body()
     _check_runtime()
     _check_api_pure()
