@@ -538,6 +538,8 @@ private struct ArtifactCard: View {
 
 struct MarkdownView: View {
     let text: String
+    /// Paragraph measure in points; nil fills the container.
+    var measure: CGFloat? = 660
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -564,7 +566,7 @@ struct MarkdownView: View {
                 .foregroundStyle(Theme.bodyText)
                 .lineSpacing(Typeface.proseLineSpacing)
                 .textSelection(.enabled)
-                .frame(maxWidth: 660, alignment: .leading)
+                .frame(maxWidth: measure, alignment: .leading)
         case .code(let language, let value):
             CodeBlock(language: language, code: value)
         case .bullets(let items), .numbered(let items):
@@ -583,7 +585,7 @@ struct MarkdownView: View {
                 }
             }
             .padding(.leading, 2)
-            .frame(maxWidth: 660, alignment: .leading)
+            .frame(maxWidth: measure, alignment: .leading)
         case .quote(let value):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Theme.accent).frame(width: 2)
@@ -592,7 +594,7 @@ struct MarkdownView: View {
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(4)
                     .textSelection(.enabled)
-                    .frame(maxWidth: 660, alignment: .leading)
+                    .frame(maxWidth: measure, alignment: .leading)
             }
         case .table(let header, let rows):
             TableBlock(header: header, rows: rows)

@@ -1,6 +1,11 @@
 // Tier-1 limb firmware — full GPIO surface (spec: docs/spec/limb-transports.md §2).
 // Two modes: wifi (WebServer: GET / = status, POST / = command JSON) when
 // WIFI_SSID is set; serial NDJSON when empty (one JSON line in, one out).
+// Wifi is STATION ONLY: the limb joins your network like a printer and never
+// hosts one, so the host keeps its own route to the internet (the LLM API does
+// not travel through the limb). An AP would take the host's wifi away; it is
+// not built — the trigger would be a bench with no network at all, and then the
+// host needs a second uplink (ethernet/tether) or a local model.
 // The PINS table below is the device-side trust boundary: a pin not listed is
 // never driven, whatever the command says. Requires ArduinoJson 7.
 //
@@ -248,7 +253,7 @@ void wifiTick() {
   if (linked != wasLinked) {
     wasLinked = linked;
     if (linked) {
-      Serial.printf("limb %s up at http://%s/ (%u pins)\n",
+      Serial.printf("limb %s up at http://%s/ (station, %u pins) - keep your own wifi\n",
                     LIMB_ID, WiFi.localIP().toString().c_str(), PIN_COUNT);
     } else {
       Serial.println("limb wifi down, retrying");
@@ -291,8 +296,12 @@ void setup() {
     pwmOn[i] = false;
     pinMode(PINS[i].pin, modes[i]);
   }
-  if (!WIFI_SSID[0]) return;  // serial mode
-  WiFi.mode(WIFI_STA);
+  if (!WIFI_SSID[0]) {
+    Serial.println("limb: serial mode (no WIFI_SSID) - hosts no network");
+    return;
+  }
+  WiFi.mode(WIFI_STA);  // joins your wifi; no softAP, so the host's uplink is untouched
+  Serial.printf("limb: joining wifi '%s' as a station (no AP)\n", WIFI_SSID);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   server.on("/", HTTP_ANY, handleRoot);
   server.begin();

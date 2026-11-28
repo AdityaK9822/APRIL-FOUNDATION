@@ -40,7 +40,26 @@ struct ContentView: View {
                 PaletteOverlay()
             }
         }
-        .background(Theme.canvas)
+        .background {
+            ZStack {
+                Theme.canvas
+                // One ambient light source gives the glass something to
+                // refract; without it the dark canvas makes any blur black.
+                RadialGradient(
+                    colors: [Color.white.opacity(0.055), .clear],
+                    center: .topLeading,
+                    startRadius: 0,
+                    endRadius: 900
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(0.035), .clear],
+                    center: .bottomTrailing,
+                    startRadius: 0,
+                    endRadius: 800
+                )
+            }
+            .ignoresSafeArea()
+        }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $app.configOpen) {
             ConfigSheet()

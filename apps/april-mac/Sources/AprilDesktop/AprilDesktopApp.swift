@@ -35,10 +35,6 @@ struct AprilDesktopApp: App {
                     withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
-                Button(app.recentSessionsHidden ? "Show Recent Sessions" : "Hide Recent Sessions") {
-                    app.recentSessionsHidden.toggle()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Toggle Live Devices") {
                     withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.showLiveDevices.toggle() }
                 }

@@ -76,6 +76,7 @@ struct ComposerView: View {
                 actionStrip
             }
             .cardSurface(radius: Radius.lg)
+            .borderGlow(radius: Radius.lg)
 
             Text("Local runtime · device actuation is not wired.")
                 .font(Typeface.micro)

@@ -525,7 +525,9 @@ from it.
   live). **Phase B built** (offline compounding proven; two live runs, both
   honest negatives: measurement artifact and 429s, both fixed/folded in).
   **Phase C done** (data → workflow, verified live: authored, refined,
-  committed, lesson landed). **Phase D planned.**
+  committed, lesson landed). **Phase D done** (reflection capture live; judge
+  correctly rejected two thin live traces; admit→learn pinned offline). All
+  four phases recorded; the selective-learning plan is complete.
 - **Files changed this session:** `apps/april-mac/Sources/AprilDesktop/Models.swift`
   (session history fixes + learning actions), `SidebarView.swift` (menu item),
   `OverlaysAndModals.swift` (learning card), `AprilRuntimeClient.swift`

@@ -23,6 +23,30 @@ struct VisualEffectView: NSViewRepresentable {
     }
 }
 
+@available(macOS 26.0, *)
+private func nativeGlassStyle(tint: Color?, interactive: Bool) -> Glass {
+    var glass = Glass.regular
+    if let tint { glass = glass.tint(tint) }
+    if interactive { glass = glass.interactive() }
+    return glass
+}
+
+/// Liquid Glass on macOS 26 (real refraction/lensing); no-op below it.
+extension View {
+    @ViewBuilder
+    func nativeGlass<S: Shape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(nativeGlassStyle(tint: tint, interactive: interactive), in: shape)
+        } else {
+            self
+        }
+    }
+}
+
 struct GlassSurfaceModifier: ViewModifier {
     let shape: AnyShape
     var material: NSVisualEffectView.Material = .popover
@@ -32,48 +56,62 @@ struct GlassSurfaceModifier: ViewModifier {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .background {
-                ZStack {
-                    if reduceTransparency {
-                        shape.fill(Theme.card)
-                    } else {
-                        VisualEffectView(material: material, blendingMode: blendingMode)
-                        shape.fill(emphasized ? Theme.glassActive : Theme.glassTint)
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Theme.glassHighlight.opacity(emphasized ? 0.16 : 0.07),
-                                    .clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    }
-                }
-                .clipShape(shape)
-            }
-            .overlay {
-                shape.stroke(Theme.glassBorder, lineWidth: 0.6)
-            }
-            .overlay {
-                // One specular edge, top only; the sides stay quiet.
-                shape.stroke(
-                    LinearGradient(
-                        colors: [Theme.glassHighlight.opacity(0.55), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content
+                .glassEffect(
+                    nativeGlassStyle(tint: emphasized ? Theme.glassActive : nil, interactive: false),
+                    in: shape
                 )
-            }
-            .shadow(
-                color: castsShadow ? Theme.glassShadow : .clear,
-                radius: castsShadow ? 24 : 0,
-                y: castsShadow ? 12 : 0
-            )
+                .shadow(
+                    color: castsShadow ? Theme.glassShadow : .clear,
+                    radius: castsShadow ? 24 : 0,
+                    y: castsShadow ? 12 : 0
+                )
+        } else {
+            content
+                .background {
+                    ZStack {
+                        if reduceTransparency {
+                            shape.fill(Theme.card)
+                        } else {
+                            VisualEffectView(material: material, blendingMode: blendingMode)
+                            shape.fill(emphasized ? Theme.glassActive : Theme.glassTint)
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        Theme.glassHighlight.opacity(emphasized ? 0.16 : 0.07),
+                                        .clear
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        }
+                    }
+                    .clipShape(shape)
+                }
+                .overlay {
+                    shape.stroke(Theme.glassBorder, lineWidth: 0.6)
+                }
+                .overlay {
+                    // One specular edge, top only; the sides stay quiet.
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [Theme.glassHighlight.opacity(0.55), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
+                .shadow(
+                    color: castsShadow ? Theme.glassShadow : .clear,
+                    radius: castsShadow ? 24 : 0,
+                    y: castsShadow ? 12 : 0
+                )
+        }
     }
 }
 
@@ -111,6 +149,56 @@ extension View {
                 castsShadow: castsShadow
             )
         )
+    }
+}
+
+/// Full-bleed glass for sidebars, source rails and the dock. The native
+/// material supplies the frost; the tint is only a thin white lift, so the
+/// workspace stays visible through it.
+struct GlassPanelBackground: View {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    var tint: Color = Theme.glassTint
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    var body: some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            Rectangle()
+                .fill(.clear)
+                .glassEffect(.regular, in: Rectangle())
+        } else if reduceTransparency {
+            Theme.sidebar
+        } else {
+            ZStack {
+                VisualEffectView(material: material, blendingMode: .withinWindow)
+                tint
+                LinearGradient(
+                    colors: [Theme.glassHighlight.opacity(0.06), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+    }
+}
+
+struct GlassPanelModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content.glassEffect(.regular, in: Rectangle())
+        } else {
+            content.background(GlassPanelBackground())
+        }
+    }
+}
+
+extension View {
+    /// Full-bleed Liquid Glass for sidebars, rails and the dock.
+    func glassPanel() -> some View {
+        modifier(GlassPanelModifier())
     }
 }
 
@@ -300,6 +388,146 @@ struct Card<Content: View>: View {
                 )
             }
         }
+    }
+}
+
+// MARK: - Cursor spotlight (Magic Bento port)
+
+/// Pointer-following spotlight and rim glow. Deliberately applied only to the
+/// bento-style cards (Home recents, device cards), never to text-heavy panels.
+struct CursorGlowModifier: ViewModifier {
+    var radius: CGFloat = 260
+    @State private var point: CGPoint?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if !reduceTransparency {
+                    GeometryReader { proxy in
+                        let center = point.map {
+                            UnitPoint(
+                                x: $0.x / max(proxy.size.width, 1),
+                                y: $0.y / max(proxy.size.height, 1)
+                            )
+                        } ?? .center
+                        ZStack {
+                            RadialGradient(
+                                colors: [Theme.accent.opacity(point == nil ? 0 : 0.10), .clear],
+                                center: center,
+                                startRadius: 0,
+                                endRadius: radius
+                            )
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                .strokeBorder(
+                                    RadialGradient(
+                                        colors: [Theme.accent.opacity(point == nil ? 0 : 0.38), .clear],
+                                        center: center,
+                                        startRadius: 0,
+                                        endRadius: radius
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location): point = location
+                case .ended: point = nil
+                }
+            }
+            .animation(Motion.fade, value: point == nil)
+    }
+}
+
+extension View {
+    func cursorGlow(radius: CGFloat = 260) -> some View {
+        modifier(CursorGlowModifier(radius: radius))
+    }
+}
+
+// MARK: - Border glow (Composer)
+
+/// A conic highlight that follows the pointer around a rounded border, bright
+/// near the edges (ported from the BorderGlow card). Used on the composer.
+struct BorderGlowModifier: ViewModifier {
+    var radius: CGFloat = Radius.lg
+    var color: Color = Theme.accent
+    @State private var point: CGPoint?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if !reduceTransparency {
+                    GeometryReader { proxy in
+                        let geometry = Geometry(point: point, size: proxy.size)
+                        ZStack {
+                            ring(angle: geometry.angle, lineWidth: 2)
+                                .blur(radius: 7)
+                                .opacity(geometry.opacity * 0.7)
+                            ring(angle: geometry.angle, lineWidth: 1)
+                                .opacity(geometry.opacity)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location): point = location
+                case .ended: point = nil
+                }
+            }
+            .animation(Motion.fade, value: point == nil)
+    }
+
+    private func ring(angle: Double, lineWidth: CGFloat) -> some View {
+        Rectangle()
+            .fill(
+                AngularGradient(
+                    gradient: Gradient(stops: [
+                        .init(color: color.opacity(0.95), location: 0.0),
+                        .init(color: color.opacity(0.45), location: 0.05),
+                        .init(color: .clear, location: 0.13),
+                        .init(color: .clear, location: 0.87),
+                        .init(color: color.opacity(0.45), location: 0.95),
+                        .init(color: color.opacity(0.95), location: 1.0)
+                    ]),
+                    center: .center
+                )
+            )
+            .rotationEffect(.degrees(angle - 90))
+            .mask(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(lineWidth: lineWidth)
+            )
+    }
+
+    private struct Geometry {
+        var angle: Double = 0
+        var opacity: Double = 0
+
+        init(point: CGPoint?, size: CGSize) {
+            guard let point, size.width > 1, size.height > 1 else { return }
+            let dx = Double(point.x - size.width / 2)
+            let dy = Double(point.y - size.height / 2)
+            let edge = max(abs(dx) / Double(size.width / 2), abs(dy) / Double(size.height / 2))
+            opacity = max(0, min(1, (edge - 0.45) / 0.5))
+            var degrees = atan2(dy, dx) * 180 / .pi + 90
+            if degrees < 0 { degrees += 360 }
+            angle = degrees
+        }
+    }
+}
+
+extension View {
+    func borderGlow(radius: CGFloat = Radius.lg) -> some View {
+        modifier(BorderGlowModifier(radius: radius))
     }
 }
 
@@ -566,8 +794,6 @@ struct Sidebar<Header: View, Content: View, Footer: View>: View {
     @ViewBuilder var content: () -> Content
     @ViewBuilder var footer: () -> Footer
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     var body: some View {
         VStack(spacing: 0) {
             header()
@@ -576,21 +802,7 @@ struct Sidebar<Header: View, Content: View, Footer: View>: View {
             footer()
         }
         .frame(width: width)
-        .background {
-            ZStack {
-                if reduceTransparency {
-                    Theme.sidebar
-                } else {
-                    VisualEffectView(material: .sidebar, blendingMode: .withinWindow)
-                    Theme.sidebarGlass
-                    LinearGradient(
-                        colors: [Theme.glassHighlight.opacity(0.08), .clear],
-                        startPoint: .top,
-                        endPoint: .center
-                    )
-                }
-            }
-        }
+        .glassPanel()
         .overlay(alignment: edge == .leading ? .trailing : .leading) {
             Separator(axis: .vertical)
         }
@@ -796,7 +1008,7 @@ struct SourceRail<Content: View>: View {
             .padding(8)
         }
         .scrollIndicators(.hidden)
-        .background(Theme.sidebar)
+        .glassPanel()
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(Theme.hairline)

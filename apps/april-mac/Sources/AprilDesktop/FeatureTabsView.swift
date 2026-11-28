@@ -1,4 +1,7 @@
+import AppKit
+import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Shared chrome
 
@@ -273,6 +276,7 @@ private struct DeviceCard: View {
                     .foregroundStyle(Theme.muted)
             }
         }
+        .cursorGlow()
     }
 }
 
@@ -308,13 +312,24 @@ private struct ActuationRow: View {
 
 struct LearningTabView: View {
     @Environment(AppState.self) private var app
-    @State private var selectedID: UUID?
+    @State private var selection: LearningSelection? = .chats
+    @State private var sessionChoice: String?
+    @State private var sessionNote: String?
+    @State private var sending = false
     @State private var reflectionNote: String?
     @State private var reflectionRunning = false
     private let stages = ["Propose", "Validate", "Evaluate", "Commit"]
 
+    private enum LearningSelection: Hashable {
+        case chats
+        case data
+        case reflections
+        case lesson(UUID)
+    }
+
     private var selectedLesson: LessonItem? {
-        app.lessons.first { $0.id == selectedID }
+        guard case .lesson(let id) = selection else { return nil }
+        return app.lessons.first { $0.id == id }
     }
 
     var body: some View {
@@ -323,10 +338,24 @@ struct LearningTabView: View {
             subtitle: "april/learning · propose, validate, evaluate, commit"
         ) {
             SourceRail {
-                SourceGroupLabel(text: "Lessons")
+                SourceGroupLabel(text: "Intake")
+                intakeRow(.chats, icon: "bubble.left.and.bubble.right", title: "Selected chats")
+                intakeRow(.data, icon: "doc.badge.arrow.up", title: "Data → workflow")
+                intakeRow(.reflections, icon: "lightbulb", title: "Reflections")
+
+                HStack(spacing: 6) {
+                    SourceGroupLabel(text: "Lessons")
+                    Spacer()
+                    Text("\(app.lessons.count)")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.trailing, 10)
+                        .padding(.top, 12)
+                }
+
                 ForEach(app.lessons) { lesson in
-                    SourceRow(selected: selectedID == lesson.id) {
-                        selectedID = lesson.id
+                    SourceRow(selected: selection == .lesson(lesson.id)) {
+                        selection = .lesson(lesson.id)
                     } content: {
                         HStack(spacing: 8) {
                             Text(lesson.cue)
@@ -340,30 +369,160 @@ struct LearningTabView: View {
                         }
                     }
                 }
-                if app.lessons.isEmpty {
-                    Text("No lessons on disk")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
+                if app.lessons.isEmpty { lessonsEmpty }
             }
         } detail: {
-            if let lesson = selectedLesson {
-                lessonDetail(lesson)
-            } else {
-                EmptyState(
-                    icon: "graduationcap",
-                    title: "No lessons loaded",
-                    detail: "Lessons are appended to runs/lessons.jsonl; reading them needs a GET /api/lessons route."
-                )
+            switch selection {
+            case .chats, nil:
+                sessionIntake
+            case .data:
+                LearnFromDataCard()
+            case .reflections:
+                reflectionIntake
+            case .lesson:
+                if let lesson = selectedLesson {
+                    lessonDetail(lesson)
+                } else {
+                    EmptyState(
+                        icon: "graduationcap",
+                        title: "No lessons loaded",
+                        detail: "Admitted evidence writes lessons here."
+                    )
+                }
             }
             enginePath
             learnTargets
-            reflectionIntake
         }
-        .onAppear {
-            if selectedLesson == nil { selectedID = app.lessons.first?.id }
+    }
+
+    private func intakeRow(_ value: LearningSelection, icon: String, title: String) -> some View {
+        SourceRow(selected: selection == value) {
+            selection = value
+        } content: {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(selection == value ? Theme.accent : Theme.muted)
+                    .frame(width: 14)
+                Text(title)
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.bodyText)
+                    .lineLimit(1)
+                Spacer()
+            }
+        }
+    }
+
+    private var lessonsEmpty: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: "graduationcap")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Theme.accent)
+            Text("No lessons yet")
+                .font(Typeface.metaMedium)
+                .foregroundStyle(Theme.bodyText)
+            Text("Admitted evidence writes lessons here — the cue, its evidence, and the action to reuse.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                .fill(Theme.pill)
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+    }
+
+    private var sessionIntake: some View {
+        PanelCard(title: "Learn from chats", trailing: "INTAKE") {
+            Text("Pick a recorded chat. A judge decides whether it teaches a reusable pattern, then the learn targets run. Nothing learns passively unless the toggle below is on.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if app.savedSessions.isEmpty {
+                EmptyState(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "No recorded chats",
+                    detail: "Sessions appear here after their first turn."
+                )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(app.savedSessions.prefix(6))) { session in
+                        Button {
+                            sessionChoice = sessionChoice == session.id ? nil : session.id
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: sessionChoice == session.id ? "largecircle.fill.circle" : "circle")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(sessionChoice == session.id ? Theme.accent : Theme.muted)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(session.title)
+                                        .font(Typeface.meta)
+                                        .foregroundStyle(Theme.bodyText)
+                                        .lineLimit(1)
+                                    Text("\(session.messageCount) messages")
+                                        .font(Typeface.micro)
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                if session.pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(Theme.accent)
+                                }
+                            }
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusRing()
+                        .accessibilityAddTraits(sessionChoice == session.id ? .isSelected : [])
+                        if session.id != app.savedSessions.prefix(6).last?.id {
+                            Separator(color: Theme.hairline.opacity(0.6))
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    AprilButton(
+                        variant: .primary,
+                        size: .sm,
+                        title: sending ? "Judging…" : "Send to learning",
+                        isDisabled: sending || sessionChoice == nil || !app.runtime.isLive
+                    ) {
+                        Task { await sendSession() }
+                    }
+                    if let sessionNote {
+                        Text(sessionNote)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
+                }
+            }
+
+            Toggle(isOn: Binding(
+                get: { app.passiveLearning },
+                set: { app.setPassiveLearning($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Learn in the background")
+                        .font(Typeface.ui)
+                        .foregroundStyle(Theme.bodyText)
+                    Text("When on, admitted turns learn automatically. Off by default — learning is never silent.")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .disabled(!app.runtime.isLive)
+            .opacity(app.runtime.isLive ? 1 : 0.5)
+            .accessibilityLabel("Passive learning")
         }
     }
 
@@ -460,6 +619,16 @@ struct LearningTabView: View {
         }
     }
 
+    private func sendSession() async {
+        guard let id = sessionChoice,
+              let session = app.savedSessions.first(where: { $0.id == id }) else { return }
+        sending = true
+        defer { sending = false }
+        sessionNote = nil
+        await app.sendToLearning(session)
+        sessionNote = app.logs.last(where: { $0.type == "intake" })?.message
+    }
+
     private func sendReflections() async {
         reflectionRunning = true
         defer { reflectionRunning = false }
@@ -467,71 +636,53 @@ struct LearningTabView: View {
     }
 }
 
-// MARK: - Workflows
-
-struct WorkflowsTabView: View {
+/// Channel 2 shared by the Learning and Workflows tabs.
+private struct LearnFromDataCard: View {
     @Environment(AppState.self) private var app
     @State private var dataInput = ""
     @State private var titleInput = ""
     @State private var submitting = false
+    @State private var importing = false
+    @State private var loadedFile: String?
     @State private var note: String?
-    @State private var selectedID: UUID?
 
-    private var selectedWorkflow: AIWorkflow? {
-        app.workflows.first { $0.id == selectedID }
-    }
+    /// Plain-text formats plus PDF and RTF; unknown text files still decode.
+    private static let importTypes: [UTType] = {
+        var types: [UTType] = [.plainText, .pdf, .rtf, .json, .commaSeparatedText, .xml, .html]
+        for ext in ["md", "markdown", "yaml", "yml", "log", "toml"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        return types
+    }()
 
     var body: some View {
-        SplitScaffold(
-            title: "Workflows",
-            subtitle: "Pipelines, subagents, and routines",
-            badge: "PREVIEW"
-        ) {
-            SourceRail {
-                SourceGroupLabel(text: "Pipelines")
-                ForEach(app.workflows) { workflow in
-                    SourceRow(selected: selectedID == workflow.id) {
-                        selectedID = workflow.id
-                    } content: {
-                        HStack(spacing: 8) {
-                            Text(workflow.name)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(workflow.mode)
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
-                }
-                if app.workflows.isEmpty {
-                    Text("No pipelines loaded")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
-            }
-        } detail: {
-            learnFromData
-            if let workflow = selectedWorkflow {
-                workflowDetail(workflow)
-            } else {
-                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
-            }
-        }
-        .onAppear {
-            if selectedWorkflow == nil { selectedID = app.workflows.first?.id }
-        }
-    }
-
-    private var learnFromData: some View {
         PanelCard(title: "Learn from data", trailing: "INTAKE") {
-            Text("Paste data in any format. The model authors a workflow from it, the engine refines it, and the lesson goes to the library. The pipelines in the rail are fixtures; nothing executes yet.")
+            Text("Paste data or load a document. The model authors a workflow from it, the engine refines it, and the lesson goes to the library.")
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button("Choose file…") { importing = true }
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .focusRing()
+                    .accessibilityLabel("Choose a document to learn from")
+                Text("Markdown, text, CSV, JSON, PDF, RTF")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                if let loadedFile {
+                    Text(loadedFile)
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
 
             TextField("Workflow title (optional)", text: $titleInput)
                 .textFieldStyle(.plain)
@@ -572,6 +723,137 @@ struct WorkflowsTabView: View {
                         .lineLimit(2)
                 }
             }
+        }
+        .fileImporter(
+            isPresented: $importing,
+            allowedContentTypes: Self.importTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                load(url)
+            case .failure(let error):
+                note = error.localizedDescription
+            }
+        }
+    }
+
+    private func submit() async {
+        submitting = true
+        defer { submitting = false }
+        note = await app.learnWorkflow(from: dataInput, title: titleInput)
+        if note == nil {
+            dataInput = ""
+            titleInput = ""
+            loadedFile = nil
+        }
+    }
+
+    private func load(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            dataInput = try Self.extractText(from: url)
+            if titleInput.trimmingCharacters(in: .whitespaces).isEmpty {
+                titleInput = url.deletingPathExtension().lastPathComponent
+            }
+            loadedFile = url.lastPathComponent
+            note = nil
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    private static func extractText(from url: URL) throws -> String {
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" {
+            guard let document = PDFDocument(url: url) else {
+                throw readError("Could not open \(url.lastPathComponent) as a PDF.")
+            }
+            let text = (0..<document.pageCount)
+                .compactMap { document.page(at: $0)?.string }
+                .joined(separator: "\n")
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw readError("\(url.lastPathComponent) has no extractable text.")
+            }
+            return text
+        }
+        if ext == "rtf" || ext == "rtfd" {
+            if let attributed = try? NSAttributedString(
+                url: url,
+                options: [:],
+                documentAttributes: nil
+            ) {
+                return attributed.string
+            }
+        }
+        if let text = try? String(contentsOf: url, encoding: .utf8) {
+            return text
+        }
+        if let text = try? String(contentsOf: url, encoding: .isoLatin1) {
+            return text
+        }
+        throw readError("Could not read \(url.lastPathComponent) as text.")
+    }
+
+    private static func readError(_ message: String) -> NSError {
+        NSError(domain: "APRIL", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+// MARK: - Workflows
+
+struct WorkflowsTabView: View {
+    @Environment(AppState.self) private var app
+    @State private var selectedID: UUID?
+
+    private var selectedWorkflow: AIWorkflow? {
+        app.workflows.first { $0.id == selectedID }
+    }
+
+    var body: some View {
+        SplitScaffold(
+            title: "Workflows",
+            subtitle: "Pipelines, subagents, and routines",
+            badge: "PREVIEW"
+        ) {
+            SourceRail {
+                SourceGroupLabel(text: "Pipelines")
+                ForEach(app.workflows) { workflow in
+                    SourceRow(selected: selectedID == workflow.id) {
+                        selectedID = workflow.id
+                    } content: {
+                        HStack(spacing: 8) {
+                            Text(workflow.name)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(workflow.mode)
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+                if app.workflows.isEmpty {
+                    Text("No pipelines loaded")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
+            }
+        } detail: {
+            LearnFromDataCard()
+            if let workflow = selectedWorkflow {
+                workflowDetail(workflow)
+            } else {
+                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
+            }
+        }
+        .onAppear {
+            if selectedWorkflow == nil { selectedID = app.workflows.first?.id }
         }
     }
 
@@ -632,15 +914,6 @@ struct WorkflowsTabView: View {
         }
     }
 
-    private func submit() async {
-        submitting = true
-        defer { submitting = false }
-        note = await app.learnWorkflow(from: dataInput, title: titleInput)
-        if note == nil {
-            dataInput = ""
-            titleInput = ""
-        }
-    }
 }
 
 // MARK: - Tools & MCP
@@ -816,7 +1089,9 @@ struct ToolsTabView: View {
             if let skill = app.skills.first(where: { $0.name == name }) {
                 detailHeader(skill.name, eyebrow: "Skill · \(skill.scope)")
                 if let skillText {
-                    MarkdownView(text: skillText)
+                    Card(padding: 20, spacing: 0) {
+                        MarkdownView(text: skillText, measure: nil)
+                    }
                 } else {
                     Text(skill.description)
                         .font(Typeface.ui)

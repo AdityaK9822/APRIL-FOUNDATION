@@ -231,15 +231,10 @@ Command-Return queues.
 ### New chat
 
 A new chat is a landing composition, not a bottom-docked composer
-(`NewChatLanding.swift`). When the window is at least 700pt tall the viewport is
-split: the hero (app mark, title, composer, quick-start chips) is centred in the
-space above a lower band that holds up to three recent sessions (pinned first,
-current session excluded). "All sessions" opens the ⌘K palette.
+(`NewChatLanding.swift`). The hero (app mark, title, composer, quick-start
+chips) is centred in the page; a past session is reached from the sidebar or
+the ⌘K palette instead of a bottom band.
 
-- The eye-slash button in the Recent sessions header hides the band; the hero
-  then recentres in the full page. `⇧⌘R` (Navigate ▸ Show/Hide Recent Sessions)
-  does the same, and a small "Recent sessions" pill at the bottom restores it.
-- The choice persists in `april.recentsHidden`.
 - Below 700pt the view falls back to a scrolling column so the hero cannot clip.
 
 The mark is `LogoMark`, which loads `logo-mark.png` from the bundle (the same
@@ -402,15 +397,17 @@ first two; there is no second or third hue.
   `Sidebar` with `SidebarGroup`/`SidebarItem`, `ChartContainer` + `BarChart`
   (the device sparkline is a filled chart), `EmptyState`, and `PageHeader`.
   Views compose these instead of drawing their own rounded rectangles.
-- Glass: `glassSurface()` / `glassCapsule()` back tab controls, the top-dock
-  tab group, the ⌘K palette, the floating live-devices widget, and the
-  quick-entry panel with an `NSVisualEffectView` (`.popover` or `.hudWindow`);
-  sheet windows use `GlassWindowBackground` (`.behindWindow`) plus
-  `.presentationBackground(.clear)`. Both sidebars use the `.sidebar` material
-  and slide over the workspace, so the canvas shows through blurred. Tint,
-  active lift, one 0.6pt border, a top-only specular stroke, and a soft shadow
-  are `Theme.glass*` tokens. Reduce Transparency replaces the material with an
-  opaque card.
+- Glass: on macOS 26+ the glass surfaces use the native Liquid Glass effect
+  (`glassEffect`, which refracts/lenses the backdrop, not just blur+brighten).
+  `glassPanel()` backs both sidebars, the split-pane source rails, and the
+  dock; `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, the
+  floating live-devices widget, and quick entry. Sheet windows keep
+  `GlassWindowBackground` (`.behindWindow`) plus
+  `.presentationBackground(.clear)`. On macOS 15–25 the same tokens fall back
+  to `NSVisualEffectView` material, a thin white lift, one 0.6pt border, and a
+  top-only specular stroke; Reduce Transparency forces the opaque card. Two
+  faint neutral light radials give the lens a backdrop. Sidebars slide over
+  the workspace.
 
 ### Type scale
 
@@ -428,8 +425,10 @@ first two; there is no second or third hue.
 
 - One accent only. Amethyst marks live state, selection, the primary action,
   links, and focus. Status is carried by icon, label, fill weight, and
-  inversion — never by hue. Errors and blocked gates use ink, not red; there
-  are no gradients.
+  inversion — never by hue. Errors and blocked gates use ink, not red. There
+  are no decorative gradients; the only gradients are the glass specular
+  stroke and two faint neutral light radials behind the workspace that give
+  the glass something to refract.
 - Motion: `spring(0.34, 0.88)` for layout/dock, `spring(0.22, 0.90)` for tab
   selection, `spring(0.26, 0.84)` for overlays, 0.96 press scale at 0.10s.
   Every app animation routes through `Motion.enabled(_:reduce:)`, so Reduce

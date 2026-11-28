@@ -79,7 +79,13 @@ reproducible.
 
 **Bench firmware**: `firmware/esp32_limb/esp32_limb.ino` — one sketch, two
 modes: wifi (WebServer GET/POST) when `WIFI_SSID` is set, serial line-JSON
-mode when empty. It carries the **whole exposed GPIO surface** in one table
+mode when empty. **Wifi is station-only** (`WIFI_STA`): the limb joins the
+existing network and never hosts one, so the host keeps its own uplink — the
+LLM API call does not travel through the limb and a limb on the LAN cannot
+displace the host's internet. The AP alternative is deliberately absent: it
+only makes sense on a bench with no network at all, and then it takes the
+host's wifi with it (the host needs ethernet/tether for a cloud model, or a
+local model). It carries the **whole exposed GPIO surface** in one table
 (23 pins: 2–5, 12–19, 21–23, 25–27, 32–36, 39) with each pin's ADC channel;
 34–39 are flagged input-only and 2/5/12/15 carry their strapping caveat.
 GPIO 1/3 (UART0), 6–11 (SPI flash) and the absent 20/24 are excluded, and the

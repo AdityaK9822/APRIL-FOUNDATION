@@ -51,7 +51,7 @@ extension Theme {
     /// Glass tokens: a low white lift, a stronger active lift, one crisp edge
     /// and a soft specular. All respect light/dark through `adaptive`.
     static var glassTint: Color {
-        adaptive(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.04)
+        adaptive(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.06)
     }
     static var glassActive: Color {
         adaptive(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.14)
@@ -61,10 +61,6 @@ extension Theme {
     }
     static var glassHighlight: Color { Color.white.opacity(0.28) }
     static var glassShadow: Color { Color.black.opacity(0.22) }
-
-    /// Sidebar glass keeps the canvas tone over the blurred workspace so text
-    /// contrast survives whatever scrolls underneath.
-    static var sidebarGlass: Color { sidebar.opacity(0.62) }
 }
 
 enum Radius {

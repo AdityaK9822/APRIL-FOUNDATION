@@ -415,9 +415,6 @@ final class AppState {
     var passiveLearning = UserDefaults.standard.bool(forKey: "april.passiveLearning") {
         didSet { UserDefaults.standard.set(passiveLearning, forKey: "april.passiveLearning") }
     }
-    var recentSessionsHidden = UserDefaults.standard.bool(forKey: "april.recentsHidden") {
-        didSet { UserDefaults.standard.set(recentSessionsHidden, forKey: "april.recentsHidden") }
-    }
     var lastError: String?
     var usage = UsageInfo.zero
 
