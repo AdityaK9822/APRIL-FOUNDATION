@@ -196,6 +196,7 @@ struct ConfigSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     runtimeCard
                     providerCard
+                    learningCard
                     appearanceCard
                     privacyNote
                 }
@@ -415,6 +416,28 @@ struct ConfigSheet: View {
                 Spacer()
             }
             .padding(.top, 2)
+        }
+    }
+
+    // MARK: Learning
+
+    private var learningCard: some View {
+        SettingsCard(
+            title: "Learning",
+            description: "Selected chats learn only when you send them (right-click a session). The toggle lets admitted turns learn in the background."
+        ) {
+            HStack {
+                Toggle(
+                    "Passive learning",
+                    isOn: Binding(
+                        get: { app.passiveLearning },
+                        set: { (value: Bool) in app.setPassiveLearning(value) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .accessibilityLabel("Passive learning")
+                Spacer()
+            }
         }
     }
 

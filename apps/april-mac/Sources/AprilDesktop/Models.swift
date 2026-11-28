@@ -411,6 +411,9 @@ final class AppState {
     var thinkEnabled = UserDefaults.standard.bool(forKey: "april.think") {
         didSet { UserDefaults.standard.set(thinkEnabled, forKey: "april.think") }
     }
+    var passiveLearning = UserDefaults.standard.bool(forKey: "april.passiveLearning") {
+        didSet { UserDefaults.standard.set(passiveLearning, forKey: "april.passiveLearning") }
+    }
     var recentSessionsHidden = UserDefaults.standard.bool(forKey: "april.recentsHidden") {
         didSet { UserDefaults.standard.set(recentSessionsHidden, forKey: "april.recentsHidden") }
     }
@@ -542,6 +545,9 @@ final class AppState {
             mcpServers = mcp
             patterns = try await client.fetchPatterns()
             llm = (try? await client.fetchLLMSettings()) ?? .empty
+            if let learning = try? await client.fetchLearningSettings() {
+                passiveLearning = learning.passiveLearning
+            }
             client.startEventStream { [weak self] message in
                 self?.handleRuntimeEvent(message)
             }
@@ -710,6 +716,47 @@ final class AppState {
             activeSessionID = nil
             sessionID = "default"
             messages = []
+        }
+    }
+
+    // MARK: Learning intake
+
+    /// Channel 1: send a selected chat to the learning engine through the judge gate.
+    func sendToLearning(_ session: ChatSession) async {
+        guard runtime.isLive else {
+            lastError = "Learning intake needs the live runtime."
+            return
+        }
+        do {
+            let decision = try await client.sendToLearning(sessionID: session.id)
+            logs.append(
+                RunEvent(
+                    type: "intake",
+                    message: decision.admitted
+                        ? "learning: admitted “\(session.title)” → targets: \(decision.lessons.joined(separator: ", "))"
+                        : "learning: rejected “\(session.title)” — \(decision.reason)"
+                )
+            )
+            if logs.count > 200 { logs.removeFirst(logs.count - 200) }
+        } catch {
+            lastError = "Could not send \(session.id) to learning: \(error.localizedDescription)"
+        }
+    }
+
+    /// The passive-learning toggle: when on, admitted turns learn in the background.
+    /// Local state sets synchronously; the runtime write-through is async behind it.
+    func setPassiveLearning(_ value: Bool) {
+        passiveLearning = value
+        guard runtime.isLive else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let saved = try await self.client.updateLearningSettings(passive: value)
+                self.passiveLearning = saved.passiveLearning
+            } catch {
+                self.lastError =
+                    "Could not save the learning toggle: \(error.localizedDescription)"
+            }
         }
     }
 

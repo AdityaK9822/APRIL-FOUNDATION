@@ -6,10 +6,10 @@ APRIL is a Python agent runtime with four seams:
 
 - `april/llm/` — one OpenAI-compatible model backend.
 - `april/learning/` — the Harness² recursive loop (propose/probe/compose, blind selection,
-  lessons) with a native proposer.
-- `april/tools/` — MCP, skills, hooks, plugins, subagents, builtins.
+  lessons) with a native proposer, plus the intake gate (selective learning).
+- `april/tools/` — MCP, skills, hooks, plugins, subagents, builtins (incl. body read/write).
 - `april/persona/`, `april/memory/`, `april/body/` — OCEAN persona kernel, one memory store,
-  ESP32 telemetry.
+  networked limbs (ESP32 HTTP + serial, actuation).
 
 `april/runtime/agent.py` is the composer; `april/app.py` is the only composition root.
 
@@ -53,7 +53,9 @@ contract, keyboard map, and the honest "not wired" list live in
 `APRIL_LLM` (`ollama` uses the native `/api/chat` route and honours the Think
 toggle; defaults to `ollama` when the base URL is `:11434`),
 `APRIL_PERSONA`, `APRIL_MEMORY_DB`, `APRIL_WORKSPACE`, `APRIL_LEARN_TARGETS`,
-`APRIL_ESP32_DEVICES`, `APRIL_MCP_REGISTRY`, `APRIL_TRUST_WORKSPACE_HOOKS`.
+`APRIL_ESP32_DEVICES`, `APRIL_SERIAL_DEVICES`, `APRIL_MCP_REGISTRY`,
+`APRIL_TRUST_WORKSPACE_HOOKS`, `APRIL_JUDGE_MODEL` (and `_BASE_URL`/`_API_KEY`),
+`APRIL_PASSIVE_LEARNING`.
 
 ## Layout
 
@@ -62,12 +64,12 @@ april/
 ├── app.py        # composition root
 ├── runtime/      # the composer (turn sequence)
 ├── llm/          # model seam
-├── learning/     # recursive engine, targets, native proposer
+├── learning/     # recursive engine, targets, native proposer, intake gate
 ├── persona/      # OCEAN kernel, profiles, guards
 ├── memory/       # one store, extraction, patterns
-├── tools/        # MCP, skills, hooks, plugins, subagents
+├── tools/        # MCP, skills, hooks, plugins, subagents, body tools
 ├── events/       # one bus and logger
-├── body/         # ESP32 telemetry
+├── body/         # networked limbs (HTTP + serial, actuation)
 ├── api/          # FastAPI front door
 ├── cli/          # Textual TUI
 └── config/       # settings

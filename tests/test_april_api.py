@@ -5,8 +5,10 @@ from fastapi.testclient import TestClient
 from april.api.app import create_app
 from april.body import FakeDevices
 from april.events import EventBus
+from april.learning import Engine, InMemoryLessonStore, MemoryTarget
+from april.learning.intake import DryIntakeJudge
 from april.llm import ChatReply, FakeModel
-from april.memory import InMemoryMemoryStore
+from april.memory import InMemoryMemoryStore, Turn
 from april.memory.patterns import PatternStore
 from april.persona import Persona
 from april.runtime import Runtime
@@ -183,3 +185,96 @@ def test_llm_settings_roundtrip(tmp_path, monkeypatch):
         client.put("/api/settings/llm", json={"base_url": "ftp://x", "model": "m"}).status_code
         == 422
     )
+
+
+def test_learning_intake_and_settings(tmp_path):
+    """Channel 1: select-to-learn route + the passive-learning toggle."""
+    env = tmp_path / ".env"
+    env.write_text("# keep me\n", encoding="utf-8")
+    runtime = _runtime(tmp_path)
+    client = TestClient(
+        create_app(
+            runtime,
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+            env_file=env,
+        )
+    )
+
+    # No judge wired: the gate fails closed, with the reason on the record.
+    record = client.post(
+        "/api/learning/intake/session", json={"session_ids": ["default"]}
+    ).json()["records"][0]
+    assert record["admitted"] is False
+    assert "no intake judge" in record["reason"]
+    assert (
+        client.post("/api/learning/intake/session", json={"session_ids": []}).status_code
+        == 422
+    )
+
+    settings = client.get("/api/settings/learning").json()
+    assert settings == {
+        "passive_learning": False,
+        "learn_targets": [],
+        "judge_model": "",
+    }
+
+    updated = client.put(
+        "/api/settings/learning", json={"passive_learning": True}
+    ).json()
+    assert updated["passive_learning"] is True
+    assert runtime.passive is True
+    text = env.read_text(encoding="utf-8")
+    assert "# keep me" in text
+    assert 'APRIL_PASSIVE_LEARNING="true"' in text
+
+
+def test_learning_intake_admits_and_learns(tmp_path):
+    """A wired dry judge: admitted sessions run the learn targets."""
+    store = InMemoryMemoryStore()
+    store.remember(Turn(session_id="s1", role="user", content="poll the devices"))
+    store.remember(
+        Turn(session_id="s1", role="assistant", content="body_read returned two nodes")
+    )
+    runtime = Runtime(
+        FakeModel([ChatReply(text="ok")]),
+        "test",
+        store,
+        Persona(
+            name="test",
+            system_text="You are a test.",
+            guardrails="",
+            temperature=0.2,
+            source="test",
+        ),
+        Toolset([BuiltinSource(workspace=tmp_path)]),
+        EventBus(),
+        FakeDevices(),
+        {
+            "memory": Engine(
+                MemoryTarget(store),
+                FakeModel([ChatReply(text='{"entries": ["learned fact"]}')]),
+                "test",
+                library=InMemoryLessonStore(),
+                k=1,
+            )
+        },
+        learn_targets=("memory",),
+        intake=DryIntakeJudge(),
+    )
+    client = TestClient(
+        create_app(
+            runtime,
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+
+    records = client.post(
+        "/api/learning/intake/session", json={"session_ids": ["s1", "gone"]}
+    ).json()["records"]
+    assert records[0]["admitted"] is True
+    assert records[0]["lessons"] == ["memory"]
+    assert "learned fact" in store.recall("learned")[0].content["text"]
+    assert records[1]["admitted"] is False
+    assert records[1]["reason"] == "empty evidence"

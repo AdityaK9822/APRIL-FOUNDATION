@@ -12,6 +12,7 @@ from typing import AsyncIterator
 from ..body.base import DeviceSource, Telemetry
 from ..events import EventBus
 from ..learning.engine import Engine
+from ..learning.intake import IntakeJudge, session_evidence
 from ..learning.target import Trace
 from ..llm import ChatReply, ChatRequest, Model, ToolCall
 from ..memory.base import MemoryInput, MemoryStore, Turn
@@ -40,6 +41,8 @@ class Runtime:
         extractor: MemoryExtractor | None = None,
         base_identity: str = "",
         pricing: dict | None = None,
+        intake: IntakeJudge | None = None,
+        passive: bool = False,
     ):
         self.model = model
         self.model_name = model_name
@@ -56,6 +59,10 @@ class Runtime:
         self.max_turns = max(1, int(max_turns))
         self.extractor = extractor
         self.base_identity = str(base_identity or "").strip()
+        # Selective learning: the intake gate + whether turns may learn without
+        # an explicit user selection. Default off — learning is never silent.
+        self.intake = intake
+        self.passive = bool(passive)
         self.pricing = dict(pricing or {"input": 0.0, "output": 0.0})
         self.usage = {
             "prompt_tokens": 0,
@@ -86,6 +93,11 @@ class Runtime:
         if self.extractor is not None:
             self.extractor.llm = model
             self.extractor.model = model_name
+        # A shared intake judge rides the runtime model; a separately configured
+        # one (`APRIL_JUDGE_*`) is never hot-swapped.
+        if getattr(self.intake, "shared", False):
+            self.intake.model = model
+            self.intake.model_name = model_name
 
     def respond(
         self,
@@ -282,6 +294,23 @@ class Runtime:
         self.memory.mark_processed(source_ids)
 
     def _learn(self, session_id: str, user_input: str, reply_text: str) -> None:
+        if self.intake is not None and not self.passive:
+            # Select-to-learn: with a gate wired, nothing enters the engine
+            # passively; the user selects chats through the intake route.
+            return
+        evidence = f"{user_input}\n{reply_text}"
+        if self.intake is not None:
+            admission = self.intake.judge(evidence, session_id=session_id)
+            self.events.emit_status(
+                "intake",
+                {
+                    "admitted": admission.admitted,
+                    "reason": admission.reason[:160],
+                    "session_id": session_id,
+                },
+            )
+            if not admission.admitted:
+                return
         for name in self.learn_targets:
             engine = self.engines.get(name)
             if engine is not None:
@@ -289,6 +318,56 @@ class Runtime:
                 engine.run(
                     Trace(
                         session_id=session_id,
-                        evidence=f"{user_input}\n{reply_text}",
+                        evidence=evidence,
                     )
                 )
+
+    def intake_sessions(self, session_ids: list[str]) -> list[dict]:
+        """Channel 1: user-selected sessions → judge → engine.
+
+        Returns one admission record per session so the caller sees what was
+        admitted, why, and which targets learned.
+        """
+        records: list[dict] = []
+        for sid in session_ids:
+            evidence = session_evidence(self.memory, sid)
+            if self.intake is None:
+                records.append(
+                    {
+                        "session_id": sid,
+                        "admitted": False,
+                        "reason": "no intake judge configured",
+                        "tags": [],
+                        "lessons": [],
+                    }
+                )
+                continue
+            admission = self.intake.judge(evidence, session_id=sid)
+            self.events.emit_status(
+                "intake",
+                {
+                    "admitted": admission.admitted,
+                    "reason": admission.reason[:160],
+                    "session_id": sid,
+                },
+            )
+            record = {
+                "session_id": sid,
+                "admitted": admission.admitted,
+                "reason": admission.reason,
+                "tags": admission.tags,
+                "lessons": [],
+            }
+            if admission.admitted:
+                for name in self.learn_targets:
+                    engine = self.engines.get(name)
+                    if engine is None:
+                        continue
+                    self.events.emit_status("learn", {"target": name})
+                    lesson = engine.run(
+                        Trace(session_id=sid, evidence=evidence)
+                    )
+                    if lesson is not None:
+                        record["lessons"].append(name)
+            records.append(record)
+        return records

@@ -143,6 +143,47 @@ private struct LLMSettingsRow: Decodable {
     }
 }
 
+// MARK: - Live learning payloads
+
+struct LearningSettings: Sendable {
+    var passiveLearning = false
+    var learnTargets: [String] = []
+    var judgeModel = ""
+}
+
+struct IntakeDecision: Sendable {
+    var sessionID = ""
+    var admitted = false
+    var reason = ""
+    var lessons: [String] = []
+}
+
+private struct IntakeEnvelope: Decodable {
+    let records: [IntakeRecord]
+}
+
+private struct IntakeRecord: Decodable {
+    let session_id: String?
+    let admitted: Bool?
+    let reason: String?
+    let lessons: [String]?
+
+    var decision: IntakeDecision {
+        IntakeDecision(
+            sessionID: session_id ?? "",
+            admitted: admitted ?? false,
+            reason: reason ?? "",
+            lessons: lessons ?? []
+        )
+    }
+}
+
+private struct LearningSettingsRow: Decodable {
+    let passive_learning: Bool?
+    let learn_targets: [String]?
+    let judge_model: String?
+}
+
 // MARK: - Client
 
 /// Talks to the FastAPI front door when it is up; otherwise the caller uses
@@ -295,6 +336,37 @@ final class AprilRuntimeClient {
         // `[String: String]` decode here silently broke every session click.
         let data = try JSONSerialization.data(withJSONObject: ["session_id": id])
         try await request(path: "/api/session/restore", method: "POST", body: data)
+    }
+
+    // MARK: Learning intake
+
+    func sendToLearning(sessionID: String) async throws -> IntakeDecision {
+        let envelope: IntakeEnvelope = try await post(
+            "/api/learning/intake/session", json: ["session_ids": [sessionID]]
+        )
+        return envelope.records.first?.decision ?? IntakeDecision(sessionID: sessionID)
+    }
+
+    func fetchLearningSettings() async throws -> LearningSettings {
+        let row: LearningSettingsRow = try await get("/api/settings/learning")
+        return LearningSettings(
+            passiveLearning: row.passive_learning ?? false,
+            learnTargets: row.learn_targets ?? [],
+            judgeModel: row.judge_model ?? ""
+        )
+    }
+
+    func updateLearningSettings(passive: Bool) async throws -> LearningSettings {
+        let data = try JSONSerialization.data(withJSONObject: ["passive_learning": passive])
+        let (body, _) = try await request(
+            path: "/api/settings/learning", method: "PUT", body: data
+        )
+        let row: LearningSettingsRow = try decoder.decode(LearningSettingsRow.self, from: body)
+        return LearningSettings(
+            passiveLearning: row.passive_learning ?? false,
+            learnTargets: row.learn_targets ?? [],
+            judgeModel: row.judge_model ?? ""
+        )
     }
 
     // MARK: Runtime read-outs

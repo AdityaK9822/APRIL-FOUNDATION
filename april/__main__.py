@@ -807,6 +807,151 @@ def _check_learning() -> None:
     print("ok: learning engine + workflow target + native proposer")
 
 
+def _check_intake() -> None:
+    from april.learning import Lesson
+    from april.learning.intake import (
+        DryIntakeJudge,
+        ModelIntakeJudge,
+        pre_gate,
+        session_evidence,
+    )
+
+    # Layer 1: the deterministic pre-gates, cheapest first.
+    empty = pre_gate("")
+    assert empty is not None and not empty.admitted
+    refused = pre_gate("api_key = hunter2secret99")
+    assert refused is not None and not refused.admitted and "secrets" in refused.reason
+    refused = pre_gate("git push origin main")
+    assert refused is not None and not refused.admitted
+    assert pre_gate("git push origin main  # user approved") is None
+    assert pre_gate("we discussed the ESP32 wiring plan") is None
+
+    # Layer 2: the model judge, parsed fail-closed.
+    admit = ModelIntakeJudge(
+        FakeModel(
+            [
+                ChatReply(
+                    text='{"admitted": true, "reason": "reusable tool pattern",'
+                    ' "tags": ["body"]}'
+                )
+            ]
+        ),
+        "test",
+    )
+    verdict = admit.judge("user asked to poll the devices; body_read ran")
+    assert verdict.admitted and verdict.tags == ["body"]
+
+    closed = ModelIntakeJudge(FakeModel([ChatReply(text="I like this one")]), "test")
+    assert not closed.judge("some evidence").admitted
+
+    # Pre-gates beat the model: a secret never reaches the call.
+    secret_judge = ModelIntakeJudge(FakeModel([ChatReply(text="never reached")]), "test")
+    assert not secret_judge.judge("sk-abcdefghij0123456789").admitted
+    assert secret_judge.model.requests == []
+
+    dry = DryIntakeJudge()
+    assert dry.judge("clean structural evidence").admitted
+    assert not dry.judge("git push origin main").admitted
+
+    # Transcript packaging.
+    store = InMemoryMemoryStore()
+    store.remember(Turn(session_id="s1", role="user", content="poll the devices"))
+    store.remember(
+        Turn(session_id="s1", role="assistant", content="body_read returned two nodes")
+    )
+    evidence = session_evidence(store, "s1")
+    assert "poll the devices" in evidence and "body_read" in evidence
+
+    # The runtime gate: passive off learns nothing; passive on learns admitted
+    # evidence; a rejection suppresses the engine.
+    class _SpyEngine:
+        name = "memory"
+
+        def __init__(self):
+            self.calls = 0
+
+        def run(self, trace):
+            self.calls += 1
+            return Lesson(
+                cue="c", action="a", evidence="e", score=1.0, target="memory"
+            )
+
+    def _gated(passive: bool, judge, replies: list[ChatReply]) -> tuple:
+        engine = _SpyEngine()
+        runtime = Runtime(
+            FakeModel(replies),
+            "test",
+            InMemoryMemoryStore(),
+            Persona(
+                name="test",
+                system_text="x",
+                guardrails="",
+                temperature=0.2,
+                source="test",
+            ),
+            Toolset([]),
+            EventBus(),
+            FakeDevices(),
+            {"memory": engine},
+            learn_targets=("memory",),
+            intake=judge,
+            passive=passive,
+        )
+        return runtime, engine
+
+    quiet, quiet_engine = _gated(False, DryIntakeJudge(), [ChatReply(text="ok")])
+    quiet.respond("hello", "s2")
+    assert quiet_engine.calls == 0  # select-to-learn: no silent learning
+
+    loud, loud_engine = _gated(True, DryIntakeJudge(), [ChatReply(text="ok")])
+    loud.respond("hello", "s3")
+    assert loud_engine.calls == 1  # passive on: admitted evidence learns
+
+    rejected, rejected_engine = _gated(
+        True,
+        ModelIntakeJudge(
+            FakeModel(
+                [ChatReply(text='{"admitted": false, "reason": "chit-chat", "tags": []}')]
+            ),
+            "test",
+        ),
+        [ChatReply(text="ok")],
+    )
+    rejected.respond("hello", "s4")
+    assert rejected_engine.calls == 0  # the gate said no
+
+    # A shared judge rides the provider hot-swap; a configured one does not.
+    swapped, _ = _gated(True, DryIntakeJudge(), [ChatReply(text="ok")])
+    shared_judge = ModelIntakeJudge(FakeModel([ChatReply(text="{}")]), "old")
+    swapped.intake = shared_judge
+    swapped.configure_model(FakeModel([ChatReply(text="ok")]), "new")
+    assert shared_judge.model_name == "new"
+    solo_judge = ModelIntakeJudge(FakeModel([ChatReply(text="{}")]), "solo", shared=False)
+    swapped.intake = solo_judge
+    swapped.configure_model(FakeModel([ChatReply(text="ok")]), "newer")
+    assert solo_judge.model_name == "solo"
+
+    # Channel 1 end to end: selected sessions -> judge -> engines, offline.
+    chatty = Runtime(
+        FakeModel([ChatReply(text="ok")]),
+        "test",
+        store,
+        Persona(
+            name="test", system_text="x", guardrails="", temperature=0.2, source="test"
+        ),
+        Toolset([]),
+        EventBus(),
+        FakeDevices(),
+        {"memory": _SpyEngine()},
+        learn_targets=("memory",),
+        intake=DryIntakeJudge(),
+    )
+    records = chatty.intake_sessions(["s1", "missing"])
+    assert records[0]["admitted"] and records[0]["lessons"] == ["memory"]
+    assert not records[1]["admitted"] and records[1]["reason"] == "empty evidence"
+    print("ok: learning intake gate + select-to-learn")
+
+
 def _check_body() -> None:
     fake = FakeDevices({"esp": {"temperature": 21.5}})
     assert fake.devices()[0].id == "esp"
@@ -1111,6 +1256,7 @@ def main() -> int:
     _check_tools()
     _check_persona()
     _check_learning()
+    _check_intake()
     _check_body()
     _check_runtime()
     _check_api_pure()

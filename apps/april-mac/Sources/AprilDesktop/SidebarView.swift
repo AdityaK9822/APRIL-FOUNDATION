@@ -263,6 +263,7 @@ private struct SessionRow: View {
 
     @ViewBuilder private var menuItems: some View {
         Button("Mark as unread") { app.markUnread(session) }
+        Button("Send to learning") { Task { await app.sendToLearning(session) } }
         Button(session.pinned ? "Unpin" : "Pin") { Task { await app.togglePin(session) } }
         Button("Rename…") {
             draftTitle = session.title

@@ -67,6 +67,12 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         api_key: Optional[str] = None
         provider: Optional[str] = None
 
+    class IntakeIn(BaseModel):
+        session_ids: list[str]
+
+    class LearningIn(BaseModel):
+        passive_learning: Optional[bool] = None
+
     app = FastAPI(title="APRIL")
     app.state.runtime = runtime
     app.state.registry = registry or McpRegistry()
@@ -461,6 +467,39 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
             "base_url": base_url,
             "model": model_name,
             "key_set": bool(api_key),
+        }
+
+    @app.post("/api/learning/intake/session")
+    def learning_intake_session(body: IntakeIn) -> dict:
+        if not body.session_ids:
+            raise HTTPException(status_code=422, detail="session_ids is required")
+        return {"records": _runtime().intake_sessions(body.session_ids)}
+
+    @app.get("/api/settings/learning")
+    def learning_settings() -> dict:
+        runtime = _runtime()
+        return _learning_state(runtime)
+
+    @app.put("/api/settings/learning")
+    def learning_settings_update(body: LearningIn) -> dict:
+        import os
+
+        from ..config import write_env
+
+        runtime = _runtime()
+        if body.passive_learning is not None:
+            runtime.passive = bool(body.passive_learning)
+            value = "true" if runtime.passive else "false"
+            write_env({"APRIL_PASSIVE_LEARNING": value}, app.state.env_file)
+            os.environ["APRIL_PASSIVE_LEARNING"] = value
+        return _learning_state(runtime)
+
+    def _learning_state(runtime) -> dict:
+        judge = getattr(runtime, "intake", None)
+        return {
+            "passive_learning": bool(runtime.passive),
+            "learn_targets": list(runtime.learn_targets),
+            "judge_model": getattr(judge, "model_name", ""),
         }
 
     @app.get("/api/experience")

@@ -8,6 +8,7 @@ from .body import CompositeDevices, ESP32Devices, SerialDevices
 from .config import Settings
 from .events import EventBus, FileSink
 from .learning.engine import Engine
+from .learning.intake import ModelIntakeJudge
 from .learning.lessons import FileLessonStore
 from .learning.proposer import Proposer
 from .learning.target import DeviceTarget, MemoryTarget, WorkflowTarget
@@ -66,6 +67,18 @@ def build(
     proposer = Proposer(model, settings.model, audit_dir=audit_dir)
 
     lessons = FileLessonStore(Path(audit_dir or "runs") / "lessons.jsonl")
+
+    # The intake gate: a separately configured judge model wins; otherwise the
+    # runtime model judges (shared, so a provider hot-swap carries it along).
+    if settings.judge_model:
+        judge_model = OpenAIModel(
+            settings.judge_api_key or settings.api_key,
+            settings.judge_base_url or settings.api_base_url,
+        )
+        intake = ModelIntakeJudge(judge_model, settings.judge_model, shared=False)
+    else:
+        intake = ModelIntakeJudge(model, settings.model, shared=True)
+
     engines = {
         "memory": Engine(
             MemoryTarget(memory), model, settings.model, library=lessons
@@ -103,4 +116,6 @@ def build(
         extractor=extractor,
         base_identity=base_identity,
         pricing=settings.pricing_per_1k(),
+        intake=intake,
+        passive=settings.passive_learning,
     )
