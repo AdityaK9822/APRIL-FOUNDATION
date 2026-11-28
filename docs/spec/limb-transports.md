@@ -24,6 +24,11 @@ directions on purpose: a write is only done when the resulting state is known.
 - **Sensing can be sensitive** (a camera, an ECG): reads are free, but a
   sensitive limb's data stays on the machine — the privacy stance is the
   point.
+- **A limb can be closed to the LAN**: the bench firmware's optional
+  `LIMB_TOKEN` is checked before any pin is touched (`?token=…` in the
+  registered address, so the existing client needs no header plumbing), and a
+  wrong or missing token is a `401`. Empty keeps a bench limb open; set it for
+  anything not on a network you trust.
 
 ## 2. Tier-1 wire contracts (implemented)
 
@@ -41,14 +46,32 @@ the baud anyway.
 the agent is told to send):
 
 ```json
-{"pin": 2, "state": "high"}     // also "low", "toggle"
+{"pin": 2, "state": "high"}      // also "low", "toggle" (mode -> output)
+{"pin": 2, "mode": "output"}     // "input", "input_pullup", "input_pulldown"
+{"pin": 2, "pwm": 0}             // 0..255, LEDC 5 kHz / 8-bit
+{"cmd": "status"}                // read only; serial read() sends this
+{"pins": [{...}, {...}]}         // apply in order, stop at the first refusal
 ```
 
-Status shape:
+Status shape — the legacy keys stay (`gpio` map + `uptime_ms`, which the
+transport's self-checks pin); `pins` is the surface the agent reads:
 
 ```json
-{"gpio": {"2": "high"}, "uptime_ms": 12345}
+{"ok": true, "device": "esp32-limb", "transport": "wifi",
+ "wifi": "connected", "ip": "10.0.0.7", "rssi": -58,
+ "uptime_ms": 12345, "heap": 231000,
+ "gpio": {"2": "high", "34": "low"},
+ "pins": [{"pin": 2, "mode": "output", "level": "high", "out": true, "strap": true},
+          {"pin": 32, "mode": "input_pulldown", "level": "low", "out": true,
+           "adc": "adc1", "mv": 12}],
+ "reserved": "1,3 uart0; 6-11 flash; 20,24 absent; adc2 unusable while wifi is up"}
 ```
+
+Refusals are `422` (or `401` when a token is configured) with
+`{"ok": false, "error": "..."}`, and `april/body/esp32.py` surfaces that reason
+instead of the bare HTTP status — a refused command tells the agent why
+(e.g. "GPIO 34-39 are input-only"), so it can correct instead of retrying
+blindly.
 
 The vocabulary is the *firmware's* contract, not APRIL's — `write()` passes
 any dict through; the spec firmware pins the GPIO shape so bench tests are
@@ -56,8 +79,20 @@ reproducible.
 
 **Bench firmware**: `firmware/esp32_limb/esp32_limb.ino` — one sketch, two
 modes: wifi (WebServer GET/POST) when `WIFI_SSID` is set, serial line-JSON
-mode when empty. An on-firmware `ALLOWED_PINS` list is the device-side trust
-boundary: a pin not on the list is never driven, whatever the command says.
+mode when empty. It carries the **whole exposed GPIO surface** in one table
+(23 pins: 2–5, 12–19, 21–23, 25–27, 32–36, 39) with each pin's ADC channel;
+34–39 are flagged input-only and 2/5/12/15 carry their strapping caveat.
+GPIO 1/3 (UART0), 6–11 (SPI flash) and the absent 20/24 are excluded, and the
+status `reserved` string says so. ADC2 pins report their channel but no
+reading while wifi is up (ADC2 and the radio share hardware); ADC1 reports
+raw millivolts. Boot state is `input_pulldown` on drivable pins, so a limb
+never drives unknown wiring on power-up, and modes are runtime state, not
+persisted (durable desired state is §3.4). Two trust boundaries: the pin
+table is the device-side allowlist, and an optional `LIMB_TOKEN` checked
+from the query string (`http://host/?token=…` — the existing client can
+carry it in the registered address, no header plumbing) refuses everything
+else with `401`. WiFi connect/reconnect is non-blocking and both transports
+stay live, so serial answers while the radio is still associating.
 
 **Agent tools** (`april/tools/builtin/body.py`): `body_read` (omit
 `device_id` to list limbs) and `body_write` (`device_id` + `command`). The

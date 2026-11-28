@@ -28,9 +28,8 @@ struct NewChatLanding: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             if showsRecents {
                 recents
-                    .frame(maxWidth: 1040)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: band, alignment: .center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: band, alignment: .top)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -56,7 +55,7 @@ struct NewChatLanding: View {
                 hero
                 if !app.recentSessionsHidden && !recentSessions.isEmpty {
                     recents
-                        .frame(maxWidth: 1040)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 24)
                 }
             }
@@ -112,7 +111,7 @@ struct NewChatLanding: View {
     }
 
     private var recentSessions: [ChatSession] {
-        Array(app.sessions.filter { $0.id != app.activeSessionID }.prefix(3))
+        Array(app.savedSessions.filter { $0.id != app.activeSessionID }.prefix(3))
     }
 
     private var starters: some View {
@@ -126,7 +125,7 @@ struct NewChatLanding: View {
     }
 
     private var recents: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 MicroLabel(text: "Recent sessions")
                 Spacer()

@@ -129,6 +129,58 @@ class WorkflowTarget:
         return '{"files": {"relative/path": "full file content"}}'
 
 
+class WorkflowDocTarget:
+    """One authored workflow document behind the file seam (channel 2)."""
+
+    name = "workflow"
+
+    def __init__(self, root, doc_id: str, limit: int = 20_000):
+        self.root = Path(root)
+        self.doc_id = doc_id or "workflow"
+        self.limit = int(limit)
+        self._current: str | None = None
+
+    @property
+    def path(self) -> Path:
+        return self.root / f"{self.doc_id}.md"
+
+    def read(self) -> dict:
+        if self._current is not None:
+            return {"workflow": self._current}
+        try:
+            text = self.path.read_text(encoding="utf-8") if self.path.is_file() else ""
+        except OSError:
+            text = ""
+        return {"workflow": text}
+
+    def edit(self, proposal: dict) -> dict:
+        text = str((proposal or {}).get("workflow") or "")
+        return {"workflow": text if text.strip() else self.read()["workflow"]}
+
+    def validate(self, snapshot: dict) -> list[str]:
+        text = str(snapshot.get("workflow") or "")
+        problems: list[str] = []
+        if not text.strip():
+            problems.append("workflow is empty")
+        if len(text) > self.limit:
+            problems.append(f"workflow exceeds {self.limit} chars")
+        return problems
+
+    def evaluate(self, snapshot: dict, trace: Trace) -> float:
+        return 1.0 if str(snapshot.get("workflow") or "").strip() else 0.0
+
+    def commit(self, snapshot: dict) -> None:
+        self._current = str(snapshot.get("workflow") or "")
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(self._current, encoding="utf-8")
+
+    def render(self, snapshot: dict) -> str:
+        return str(snapshot.get("workflow") or "")
+
+    def proposal_schema(self) -> str:
+        return '{"workflow": "the full improved workflow markdown"}'
+
+
 class MemoryTarget:
     """Structured memory entries behind the ``MemoryStore`` seam."""
 

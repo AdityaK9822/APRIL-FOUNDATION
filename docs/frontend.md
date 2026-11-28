@@ -112,7 +112,7 @@ missing` badge, because the API exposes no persona route.
 | `GET /api/sessions` | sidebar list (`include_archived`, title/pinned/archived flattened) |
 | `GET /api/session/current` | active transcript (`session_id` optional) |
 | `GET /api/session/{id}` | one transcript, timestamps included (`limit`, `before_id`) |
-| `POST /api/sessions/new` | new session |
+| `POST /api/sessions/new` | allocate a session id (stored on first turn) |
 | `POST /api/session/restore` | switch session |
 | `PATCH /api/session/{id}` | title / pinned / archived |
 | `DELETE /api/session/{id}` | drop the session and its transcript |
@@ -269,6 +269,11 @@ Pin/Unpin, Rename…, Archive/Unarchive, Delete… (confirmed), and Copy session
 - Titles come from the server: the first user turn names the session
   (`_title_if_needed`, 48 chars) and a rename persists in `sessions.metadata`.
   The client's optimistic title is overwritten by the next `/api/sessions` load.
+- **A session is stored when it has a turn.** `POST /api/sessions/new` only
+  allocates the id; the `sessions` row is created by the first `remember()`.
+  The server filters `message_count = 0` rows and the client lists
+  `savedSessions` only, so legacy empty rows and brand-new windows stay out of
+  the sidebar, recents, and palette. Demo mode follows the same rule.
 
 ### Live Devices
 
@@ -394,6 +399,13 @@ first two; there is no second or third hue.
   `Sidebar` with `SidebarGroup`/`SidebarItem`, `ChartContainer` + `BarChart`
   (the device sparkline is a filled chart), `EmptyState`, and `PageHeader`.
   Views compose these instead of drawing their own rounded rectangles.
+- Glass: `glassSurface()` / `glassCapsule()` back tab controls, the top-dock
+  tab group, the ⌘K palette, the floating live-devices widget, and the
+  quick-entry panel with an `NSVisualEffectView` (`.popover` or `.hudWindow`);
+  sheet windows use `GlassWindowBackground` (`.behindWindow`) plus
+  `.presentationBackground(.clear)`. Tint, active lift, border, and specular
+  stroke are `Theme.glass*` tokens. Reduce Transparency replaces the material
+  with an opaque card.
 
 ### Type scale
 

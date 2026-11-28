@@ -7,19 +7,28 @@ calls, applies the persona gate, and decides when to learn.
 from __future__ import annotations
 
 import json
-from typing import AsyncIterator
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any, AsyncIterator
 
 from ..body.base import DeviceSource, Telemetry
 from ..events import EventBus
 from ..learning.engine import Engine
 from ..learning.intake import IntakeJudge, session_evidence
-from ..learning.target import Trace
+from ..learning.target import Trace, WorkflowDocTarget
 from ..llm import ChatReply, ChatRequest, Model, ToolCall
 from ..memory.base import MemoryInput, MemoryStore, Turn
 from ..memory.extract import MemoryExtractor
 from ..persona.profiles import Persona
 from ..tools.base import HookEvent, ToolResult
 from ..tools.registry import Toolset
+
+
+def _workflow_doc_id(title: str) -> str:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^a-z0-9]+", "-", (title or "data").lower()).strip("-")[:40]
+    return f"workflow-{stamp}-{slug or 'data'}"
 
 
 class Runtime:
@@ -43,6 +52,8 @@ class Runtime:
         pricing: dict | None = None,
         intake: IntakeJudge | None = None,
         passive: bool = False,
+        lessons=None,
+        workflows_root: str | Path = "runs/workflows",
     ):
         self.model = model
         self.model_name = model_name
@@ -63,6 +74,8 @@ class Runtime:
         # an explicit user selection. Default off — learning is never silent.
         self.intake = intake
         self.passive = bool(passive)
+        self.lessons = lessons
+        self.workflows_root = Path(workflows_root)
         self.pricing = dict(pricing or {"input": 0.0, "output": 0.0})
         self.usage = {
             "prompt_tokens": 0,
@@ -104,7 +117,7 @@ class Runtime:
         user_input: str,
         session_id: str = "default",
         *,
-        think: bool | None = None,
+        think: Any = None,
     ) -> str:
         submitted = self.tools.fire_hook(
             HookEvent.USER_PROMPT_SUBMIT, {"prompt": user_input}
@@ -371,3 +384,83 @@ class Runtime:
                         record["lessons"].append(name)
             records.append(record)
         return records
+
+    # -- channel 2: data → workflow
+
+    def _author_workflow(self, data: str) -> str:
+        reply = self.model.complete(
+            ChatRequest(
+                model=self.model_name,
+                temperature=0.3,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You turn supplied data into a reusable workflow. Write "
+                            "concrete, ordered steps an agent can follow: inputs, "
+                            "actions, outputs, and how to handle failure. Markdown "
+                            "only; no preamble."
+                        ),
+                    },
+                    {"role": "user", "content": f"DATA:\n{data[:20000]}"},
+                ],
+            )
+        )
+        return str(reply.text or "").strip()
+
+    def learn_workflow_from_data(self, data: str, title: str = "") -> dict:
+        """Channel 2: data → authored workflow → engine pass → lesson."""
+        record = {
+            "admitted": False,
+            "reason": "",
+            "workflow": "",
+            "path": "",
+            "lesson": None,
+        }
+        if self.intake is None:
+            record["reason"] = "no intake judge configured"
+            return record
+        admission = self.intake.judge(data)
+        self.events.emit_status(
+            "intake",
+            {
+                "admitted": admission.admitted,
+                "reason": admission.reason[:160],
+                "channel": "data",
+            },
+        )
+        if not admission.admitted:
+            record["reason"] = admission.reason
+            record["tags"] = admission.tags
+            return record
+
+        authored = self._author_workflow(data)
+        if not authored:
+            record["reason"] = "the model returned no workflow"
+            return record
+        target = WorkflowDocTarget(self.workflows_root, _workflow_doc_id(title))
+        target.commit({"workflow": authored})
+        record.update(
+            admitted=True,
+            reason=admission.reason,
+            workflow=authored,
+            path=str(target.path),
+        )
+
+        engine = Engine(
+            target,
+            self.model,
+            self.model_name,
+            library=self.lessons,
+            k=1,
+        )
+        lesson = engine.run(Trace(task_id=f"data/{target.doc_id}", evidence=data))
+        if lesson is not None:
+            record["workflow"] = target.read()["workflow"]
+            record["lesson"] = {
+                "cue": lesson.cue,
+                "action": lesson.action,
+                "evidence": lesson.evidence,
+                "score": lesson.score,
+            }
+        return record

@@ -223,7 +223,7 @@ final class AprilRuntimeClient {
 
     // MARK: Chat
 
-    func chat(prompt: String, sessionID: String, think: Bool) -> AsyncStream<ChatStreamEvent> {
+    func chat(prompt: String, sessionID: String, think: Any) -> AsyncStream<ChatStreamEvent> {
         AsyncStream { continuation in
             let task = Task { @MainActor [weak self] in
                 guard let self else {
@@ -466,6 +466,18 @@ final class AprilRuntimeClient {
         let body = try JSONSerialization.data(withJSONObject: payload)
         let (data, _) = try await request(path: "/api/settings/llm", method: "PUT", body: body)
         return try decoder.decode(LLMSettingsRow.self, from: data).settings
+    }
+
+    func fetchModels() async throws -> [String] {
+        let (data, _) = try await request(path: "/api/models", method: "GET", body: nil)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let models = obj["models"] as? [String] { return models }
+        return []
+    }
+
+    func pullModel(name: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        _ = try await request(path: "/api/models/pull", method: "POST", body: body)
     }
 
     // MARK: Demo stream

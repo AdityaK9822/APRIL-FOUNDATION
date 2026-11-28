@@ -952,6 +952,20 @@ def _check_intake() -> None:
     print("ok: learning intake gate + select-to-learn")
 
 
+def _check_experiment() -> None:
+    from april.learning.experiment import run_experiment
+
+    with tempfile.TemporaryDirectory() as tmp:
+        report = run_experiment(k=1, cycles=2, runs_root=Path(tmp), offline=True)
+        first, second = report["cycles"]
+        assert not any(first["base_improved"])  # the buggy baseline is measured
+        assert first["chosen_improved"] and not first["chosen_tree_is_base"]
+        assert all(second["base_improved"])  # the fix compounded into the baseline
+        assert report["verdict"]["ledger_exact"]  # R=4k / P=3k, exact
+        assert report["library_entries"]  # the lesson reached the library
+    print("ok: learning experiment compounds offline")
+
+
 def _check_body() -> None:
     fake = FakeDevices({"esp": {"temperature": 21.5}})
     assert fake.devices()[0].id == "esp"
@@ -967,9 +981,9 @@ def _check_body() -> None:
     assert written.ok and written.data["last_command"]["pin"] == 2
 
     class TelemetryHandler(BaseHTTPRequestHandler):
-        def _reply(self, payload):
+        def _reply(self, payload, code=200):
             body = json.dumps(payload).encode()
-            self.send_response(200)
+            self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -981,6 +995,9 @@ def _check_body() -> None:
         def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             command = json.loads(self.rfile.read(length).decode())
+            if str(command.get("pin")) == "34":
+                self._reply({"ok": False, "error": "GPIO 34-39 are input-only"}, 422)
+                return
             pin = str(command.get("pin"))
             state = command.get("state")
             gpio = self.server.state["gpio"]
@@ -1007,6 +1024,8 @@ def _check_body() -> None:
         result = esp.write("esp32", {"pin": 2, "state": "toggle"})
         assert result.ok and result.data["gpio"]["2"] == "high"
         assert esp.read("esp32").data["gpio"]["2"] == "high"
+        refused = esp.write("esp32", {"pin": 34, "state": "high"})
+        assert not refused.ok and "input-only" in refused.error
 
         hot = ESP32Devices(
             [Device(id="hot", name="Hot", kind="esp32", risk="high", address=url)]
@@ -1257,6 +1276,7 @@ def main() -> int:
     _check_persona()
     _check_learning()
     _check_intake()
+    _check_experiment()
     _check_body()
     _check_runtime()
     _check_api_pure()

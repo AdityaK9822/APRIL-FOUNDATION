@@ -37,7 +37,6 @@ def build(
     else:
         model = OpenAIModel(settings.api_key, settings.api_base_url)
     memory = SQLiteMemory(memory_db_path or settings.memory_db_path)
-    memory.ensure_session("default")
     persona = resolve(settings.persona or "april", FileProfiles(profiles_dir))
 
     skills = SkillsSource(SkillLoader(workspace=workspace_path))
@@ -118,4 +117,6 @@ def build(
         pricing=settings.pricing_per_1k(),
         intake=intake,
         passive=settings.passive_learning,
+        lessons=lessons,
+        workflows_root=Path(audit_dir or "runs") / "workflows",
     )

@@ -34,6 +34,8 @@ struct TopDockBarView: View {
                     tabButton(tab)
                 }
             }
+            .padding(2)
+            .glassCapsule()
 
             Spacer(minLength: 4)
 
@@ -99,10 +101,10 @@ struct TopDockBarView: View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.card)
+                        .fill(Theme.glassActive)
                         .overlay(
                             RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                                .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                                .strokeBorder(Theme.glassBorder, lineWidth: 0.75)
                         )
                         .matchedGeometryEffect(id: "dockTab", in: tabNamespace)
                 } else if hoveringTab == tab {

@@ -1,9 +1,10 @@
-"""ESP32 telemetry over HTTP. Read-only until the risk policy allows actuation."""
+"""ESP32 limb telemetry and actuation over HTTP (Tier-1 wire contract)."""
 
 from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 
 from .base import Device, Telemetry, actuation_denied
@@ -26,17 +27,7 @@ class ESP32Devices:
             return Telemetry(device_id=device_id, ok=False, error="unknown device")
         if not device.address:
             return Telemetry(device_id=device_id, ok=False, error="device has no address")
-        try:
-            with urllib.request.urlopen(device.address, timeout=self.timeout) as response:
-                raw = response.read().decode("utf-8", "replace")
-            payload = json.loads(raw)
-        except Exception as exc:
-            return Telemetry(device_id=device_id, ok=False, error=str(exc))
-        return Telemetry(
-            device_id=device_id,
-            ok=True,
-            data=payload if isinstance(payload, dict) else {"value": payload},
-        )
+        return self._call(device, urllib.request.Request(device.address))
 
     def write(self, device_id: str, command: dict) -> Telemetry:
         device = self._find(device_id)
@@ -47,23 +38,38 @@ class ESP32Devices:
         denied = actuation_denied(device)
         if denied:
             return Telemetry(device_id=device_id, ok=False, error=denied)
+        request = urllib.request.Request(
+            device.address,
+            data=json.dumps(command).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        return self._call(device, request)
+
+    def _call(self, device: Device, request: urllib.request.Request) -> Telemetry:
         try:
-            request = urllib.request.Request(
-                device.address,
-                data=json.dumps(command).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
             payload = json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            # The limb's own refusal reason is the useful part, not the status line.
+            return Telemetry(device_id=device.id, ok=False, error=_reason(exc))
         except Exception as exc:
-            return Telemetry(device_id=device_id, ok=False, error=str(exc))
+            return Telemetry(device_id=device.id, ok=False, error=str(exc))
         return Telemetry(
-            device_id=device_id,
+            device_id=device.id,
             ok=True,
             data=payload if isinstance(payload, dict) else {"value": payload},
         )
+
+
+def _reason(exc: urllib.error.HTTPError) -> str:
+    try:
+        detail = json.loads(exc.read().decode("utf-8", "replace"))
+        return str(detail.get("error") or detail)
+    except Exception:
+        return str(exc)
+
 
 
 def _from_env() -> list[Device]:

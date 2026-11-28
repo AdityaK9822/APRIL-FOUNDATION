@@ -52,11 +52,9 @@ struct LiveDevicesFloatingWidget: View {
             }
             .padding(.horizontal, 10)
             .frame(width: 190, height: 36)
-            .background(
-                Capsule().fill(Theme.card)
-            )
+            .glassCapsule()
             .overlay(
-                Capsule().strokeBorder(Theme.accent, lineWidth: 0.9)
+                Capsule().strokeBorder(Theme.accent.opacity(0.8), lineWidth: 0.9)
             )
             .shadow(color: .black.opacity(expanded ? 0.16 : 0.06), radius: expanded ? 18 : 8, y: 6)
         }
@@ -65,7 +63,7 @@ struct LiveDevicesFloatingWidget: View {
     }
 
     private var expandedCard: some View {
-        Card(padding: 16, spacing: 10, border: Theme.accent, lineWidth: 0.9) {
+        Card(padding: 16, spacing: 10, glass: true, castsShadow: true) {
             CardHeader(
                 title: "Live devices",
                 trailing: app.devices.isEmpty ? "no body route" : "\(online)/\(app.devices.count) online"
@@ -133,7 +131,10 @@ struct LiveDevicesFloatingWidget: View {
             }
         }
         .frame(width: 340)
-        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.75), lineWidth: 0.9)
+        )
         .contentShape(Rectangle())
         .onTapGesture { app.select(.body) }
     }

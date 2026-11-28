@@ -97,6 +97,8 @@ class InMemoryMemoryStore:
             key=lambda row: row.get("last_message_at") or row["created_at"],
             reverse=True,
         )
+        # A session exists only once it has a turn; empty ids are not listed.
+        rows = [row for row in rows if row["message_count"] > 0]
         if not include_archived:
             rows = [row for row in rows if not row["metadata"].get("archived")]
         return rows[: max(1, int(limit))]

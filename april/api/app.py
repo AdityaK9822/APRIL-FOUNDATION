@@ -8,7 +8,7 @@ and the harness engine is ``april/learning``.
 
 import asyncio
 import json
-from typing import Optional
+from typing import Any, Optional
 from uuid import uuid4
 
 from .serialize import event_to_dict, session_payload, session_summary
@@ -30,8 +30,7 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
     class ChatIn(BaseModel):
         message: str
         session_id: Optional[str] = None
-        think: Optional[bool] = None
-
+        think: Optional[Any] = None
     class SessionIn(BaseModel):
         session_id: Optional[str] = None
 
@@ -249,8 +248,9 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
 
     @app.post("/api/sessions/new")
     def sessions_new() -> dict:
+        # No row until the first turn: an empty session has nothing to store.
+        # `remember()` creates the session row with the first message.
         app.state.current_session = f"session-{uuid4().hex[:8]}"
-        _runtime().memory.ensure_session(app.state.current_session)
         return {"session_id": app.state.current_session, "status": "created"}
 
     @app.get("/api/session/{session_id}")
@@ -421,6 +421,53 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
             "model": settings.model,
             "key_set": bool(settings.api_key),
         }
+
+    @app.get("/api/models")
+    def list_models() -> dict:
+        settings = _settings()
+        base_url = settings.api_base_url.rstrip("/")
+        provider = settings.llm
+        api_key = settings.api_key
+        models: list[str] = []
+        try:
+            if provider == "ollama":
+                host = base_url[: -len("/v1")] if base_url.endswith("/v1") else base_url
+                import urllib.request
+
+                with urllib.request.urlopen(host + "/api/tags", timeout=10) as resp:
+                    data = json.loads(resp.read())
+                models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+            else:
+                import urllib.request
+
+                req = urllib.request.Request(base_url + "/models")
+                if api_key:
+                    req.add_header("Authorization", "Bearer " + api_key)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json.loads(resp.read())
+                models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+        except Exception:
+            models = []
+        return {"provider": provider, "models": models}
+
+    @app.post("/api/models/pull")
+    def pull_model(body: dict) -> dict:
+        settings = _settings()
+        base_url = settings.api_base_url.rstrip("/")
+        name = (body.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="name is required")
+        host = base_url[: -len("/v1")] if base_url.endswith("/v1") else base_url
+        import urllib.request
+
+        payload = json.dumps({"name": name, "stream": False}).encode()
+        req = urllib.request.Request(host + "/api/pull", data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                data = json.loads(resp.read() or b"{}")
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return {"name": name, "status": data.get("status", "done")}
 
     @app.put("/api/settings/llm")
     def llm_update(body: LLMIn) -> dict:

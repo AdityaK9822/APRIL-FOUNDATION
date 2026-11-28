@@ -26,10 +26,16 @@ enum Theme {
 
     static var accentSoft: Color { accent.opacity(0.12) }
 
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+    private static func adaptive(
+        _ light: UInt32,
+        _ dark: UInt32,
+        lightAlpha: CGFloat = 1,
+        darkAlpha: CGFloat = 1
+    ) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(rgb: isDark ? dark : light)
+                .withAlphaComponent(isDark ? darkAlpha : lightAlpha)
         })
     }
 }
@@ -41,6 +47,20 @@ extension Theme {
     static var primaryForeground: Color { onAccent }
     static var border: Color { hairline }
     static var ring: Color { accent.opacity(0.5) }
+
+    /// Glass tokens: a white lift, a stronger active lift, a low-contrast edge
+    /// and a specular stroke. All respect light/dark through `adaptive`.
+    static var glassTint: Color {
+        adaptive(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.06)
+    }
+    static var glassActive: Color {
+        adaptive(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.78, darkAlpha: 0.16)
+    }
+    static var glassBorder: Color {
+        adaptive(0x000000, 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.18)
+    }
+    static var glassHighlight: Color { Color.white.opacity(0.32) }
+    static var glassShadow: Color { Color.black.opacity(0.28) }
 }
 
 enum Radius {
@@ -60,26 +80,26 @@ enum Control {
 /// Role-based scale. Nothing below 12pt; icon glyphs size themselves from
 /// `Control.icon` or explicitly.
 enum Typeface {
-    static let display = Font.system(size: 30, weight: .regular, design: .serif)
-    static let title = Font.system(size: 28, weight: .regular, design: .serif)
-    static let assistantHeading = Font.system(size: 24, weight: .semibold, design: .serif)
-    static let assistantSubheading = Font.system(size: 20, weight: .medium, design: .serif)
-    static let h3 = Font.system(size: 17, weight: .semibold, design: .default)
-    static let prose = Font.system(size: 16, weight: .regular, design: .serif)
-    static let prompt = Font.system(size: 15, weight: .regular, design: .default)
-    static let ui = Font.system(size: 14, weight: .regular, design: .default)
-    static let uiMedium = Font.system(size: 14, weight: .medium, design: .default)
-    static let micro = Font.system(size: 12, weight: .medium, design: .default)
-    static let mono = Font.system(size: 13, weight: .regular, design: .monospaced)
-    static let meta = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let metaMedium = Font.system(size: 12, weight: .medium, design: .monospaced)
-    static let metaStrong = Font.system(size: 12, weight: .semibold, design: .monospaced)
+    static let display = Font.system(size: 32, weight: .regular, design: .serif)
+    static let title = Font.system(size: 30, weight: .regular, design: .serif)
+    static let assistantHeading = Font.system(size: 26, weight: .semibold, design: .serif)
+    static let assistantSubheading = Font.system(size: 22, weight: .medium, design: .serif)
+    static let h3 = Font.system(size: 18, weight: .semibold, design: .default)
+    static let prose = Font.system(size: 17, weight: .regular, design: .serif)
+    static let prompt = Font.system(size: 16, weight: .regular, design: .default)
+    static let ui = Font.system(size: 15, weight: .regular, design: .default)
+    static let uiMedium = Font.system(size: 15, weight: .medium, design: .default)
+    static let micro = Font.system(size: 13, weight: .medium, design: .default)
+    static let mono = Font.system(size: 14, weight: .regular, design: .monospaced)
+    static let meta = Font.system(size: 13, weight: .regular, design: .monospaced)
+    static let metaMedium = Font.system(size: 13, weight: .medium, design: .monospaced)
+    static let metaStrong = Font.system(size: 13, weight: .semibold, design: .monospaced)
 
-    static let proseLineSpacing: CGFloat = 7
-    static let monoLineSpacing: CGFloat = 4
+    static let proseLineSpacing: CGFloat = 8
+    static let monoLineSpacing: CGFloat = 5
 
     /// Guard rail for the debug self-check: no text role under 12pt.
-    static let textSizes: [CGFloat] = [30, 28, 24, 20, 17, 16, 15, 14, 13, 12]
+    static let textSizes: [CGFloat] = [32, 30, 26, 22, 18, 17, 16, 15, 14, 13]
 }
 
 enum Motion {

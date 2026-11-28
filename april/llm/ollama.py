@@ -72,10 +72,10 @@ class OllamaModel:
             "stream": stream,
             "options": {"temperature": req.temperature},
         }
-        # Only ``false`` is sent: models that cannot think reject a ``true`` flag,
-        # and omitting it keeps the model's own default.
-        if req.think is False:
-            payload["think"] = False
+        # ``None`` keeps the provider default; a bool or level string is passed
+        # through verbatim (Ollama accepts true/false or "low"/"medium"/"high").
+        if req.think is not None:
+            payload["think"] = req.think
         if req.tools:
             payload["tools"] = req.tools
         if req.response_format:

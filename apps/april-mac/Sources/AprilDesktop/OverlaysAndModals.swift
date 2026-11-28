@@ -111,8 +111,7 @@ struct PaletteOverlay: View {
                 .scrollIndicators(.hidden)
             }
             .frame(width: 640)
-            .cardSurface(radius: Radius.lg)
-            .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+            .glassSurface(radius: Radius.lg, material: .popover, castsShadow: true)
             .accessibilityAddTraits(.isModal)
             .onAppear { focused = true }
             .onExitCommand { app.paletteOpen = false }
@@ -206,7 +205,7 @@ struct ConfigSheet: View {
             footer
         }
         .frame(width: 620, height: 690)
-        .background(Theme.canvas)
+        .background(GlassWindowBackground())
         .onAppear {
             portText = String(app.client.port)
             baseURL = app.llm.baseURL
@@ -464,7 +463,8 @@ struct ConfigSheet: View {
         Callout(
             icon: "lock",
             title: "Local only",
-            detail: "The key travels only to 127.0.0.1 and is written to the runtime's .env. The app never displays it back."
+            detail: "The key travels only to 127.0.0.1 and is written to the runtime's .env. The app never displays it back.",
+            fill: Theme.card.opacity(0.55)
         )
     }
 
@@ -485,7 +485,7 @@ struct ConfigSheet: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
-        .background(Theme.card)
+        .background(Theme.card.opacity(0.6))
         .overlay(alignment: .top) {
             Separator()
         }
@@ -541,7 +541,7 @@ private struct SettingsCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        Card(radius: Radius.lg) {
+        Card(radius: Radius.lg, fill: Theme.card.opacity(0.58)) {
             CardHeader(
                 title: title,
                 description: description
@@ -617,7 +617,9 @@ private struct ProviderTile: View {
             .padding(10)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .cardSurface(
-                fill: selected ? Theme.accentSoft : (hovering ? Theme.hover : Theme.card),
+                fill: selected
+                    ? Theme.accentSoft
+                    : (hovering ? Theme.hover.opacity(0.8) : Theme.card.opacity(0.55)),
                 border: selected ? Theme.accent : Theme.hairline,
                 lineWidth: selected ? 1.5 : 0.75
             )
@@ -662,12 +664,10 @@ struct MCPAddSheet: View {
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.muted)
                     .frame(width: 70, alignment: .leading)
-                Picker("", selection: $transport) {
-                    Text("stdio").tag("stdio")
-                    Text("http").tag("http")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                Tabs(
+                    selection: $transport,
+                    options: [("stdio", "stdio"), ("http", "http")]
+                )
                 .frame(width: 160)
                 .accessibilityLabel("Transport")
             }
@@ -711,7 +711,7 @@ struct MCPAddSheet: View {
         }
         .padding(24)
         .frame(width: 500)
-        .background(Theme.canvas)
+        .background(GlassWindowBackground())
     }
 
     private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
@@ -788,7 +788,7 @@ struct ArtifactSheet: View {
             .scrollIndicators(.hidden)
         }
         .frame(width: 680, height: 560)
-        .background(Theme.canvas)
+        .background(GlassWindowBackground())
     }
 
 }
@@ -821,13 +821,15 @@ struct QuickEntryView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 64)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                .fill(.regularMaterial)
+        .glassSurface(
+            radius: Radius.lg,
+            material: .hudWindow,
+            blendingMode: .behindWindow,
+            castsShadow: true
         )
         .overlay(
             RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                .strokeBorder(Theme.accent, lineWidth: 0.9)
+                .strokeBorder(Theme.accent.opacity(0.8), lineWidth: 0.9)
         )
         .padding(4)
         .onAppear { focused = true }
@@ -969,4 +971,65 @@ final class QuickEntryPanelController {
 final class QuickEntryPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Skills browse
+
+struct SkillsBrowseSheet: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [SkillItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return app.skills }
+        return app.skills.filter { $0.name.lowercased().contains(q) || $0.description.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Browse skills")
+                .font(Typeface.assistantHeading)
+                .foregroundStyle(Theme.ink)
+            TextField("Search", text: $query)
+                .textFieldStyle(.plain)
+                .font(Typeface.mono)
+                .accessibilityLabel("Search skills")
+                .fieldStyle()
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(filtered) { skill in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(skill.name)
+                                    .font(Typeface.uiMedium)
+                                    .foregroundStyle(Theme.ink)
+                                Badge(text: skill.scope, variant: .muted)
+                            }
+                            Text(skill.description)
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(3)
+                        }
+                        .padding(.vertical, 6)
+                        if skill.id != filtered.last?.id {
+                            Separator(color: Theme.hairline.opacity(0.6))
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 240, maxHeight: 420)
+
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .controlSize(.large)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .background(Theme.canvas)
+    }
 }

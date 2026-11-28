@@ -26,6 +26,21 @@ class ProposerError(RuntimeError):
         self.cost_usd = cost_usd
 
 
+def _trees_differ(left: Path, right: Path) -> bool:
+    """Whether two file trees differ (name set or any byte content)."""
+
+    def snapshot(root: Path) -> dict[str, bytes]:
+        if not root.is_dir():
+            return {}
+        return {
+            str(path.relative_to(root)): path.read_bytes()
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+        }
+
+    return snapshot(left) != snapshot(right)
+
+
 @dataclass
 class Reply:
     label: str
@@ -83,14 +98,27 @@ class Proposer:
         started = time.time()
         for attempt in range(1, tries + 1):
             tmp = Path(tempfile.mkdtemp(prefix="april-prop-"))
+            pristine: Path | None = None
             try:
                 if context_dir and Path(context_dir).is_dir():
                     shutil.copytree(context_dir, tmp / "context", dirs_exist_ok=True)
                 (tmp / "output").mkdir(exist_ok=True)
+                if harvest and (tmp / harvest).is_dir():
+                    pristine = Path(tempfile.mkdtemp(prefix="april-pris-"))
+                    shutil.copytree(tmp / harvest, pristine / "tree")
                 workspace = Workspace(tmp)
                 use_tools = context_dir is not None or bool(harvest)
                 messages = self._messages(mission, system, use_tools)
                 text = self._session(workspace, messages, use_tools=use_tools)
+                # A session that produced neither a final answer nor a harness
+                # edit is a failure, not a proposal: fail loudly so the retry
+                # and the stage's fallback record it honestly.
+                if use_tools and not text.strip() and (
+                    pristine is None or not _trees_differ(pristine / "tree", tmp / harvest)
+                ):
+                    raise RuntimeError(
+                        "session produced neither a final answer nor harness edits"
+                    )
                 reply = Reply(
                     label=label,
                     text=text,
@@ -105,8 +133,14 @@ class Proposer:
                 return reply
             except Exception as exc:
                 last = f"{type(exc).__name__}: {exc}"
+                # Free tiers throttle under a tight proposal loop; back off
+                # before the retry instead of burning it on a 429.
+                if attempt < tries:
+                    time.sleep(min(30, 8 * attempt))
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
+                if pristine is not None:
+                    shutil.rmtree(pristine, ignore_errors=True)
         raise ProposerError(
             f"[{label}] native/{self.model_name}: {last}", attempts=tries
         )

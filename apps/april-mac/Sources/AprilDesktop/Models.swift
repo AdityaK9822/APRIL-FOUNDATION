@@ -408,9 +408,10 @@ final class AppState {
     var endpoint = "127.0.0.1:8000"
     var workspaceLabel = "APRIL_AGENT"
     var sessionID = "default"
-    var thinkEnabled = UserDefaults.standard.bool(forKey: "april.think") {
-        didSet { UserDefaults.standard.set(thinkEnabled, forKey: "april.think") }
+    var thinkLevel = UserDefaults.standard.string(forKey: "april.thinkLevel") ?? "off" {
+        didSet { UserDefaults.standard.set(thinkLevel, forKey: "april.thinkLevel") }
     }
+    var thinkEnabled: Bool { thinkLevel != "off" }
     var passiveLearning = UserDefaults.standard.bool(forKey: "april.passiveLearning") {
         didSet { UserDefaults.standard.set(passiveLearning, forKey: "april.passiveLearning") }
     }
@@ -422,6 +423,13 @@ final class AppState {
 
     // conversation
     var sessions: [ChatSession] = []
+
+    /// Only sessions with at least one stored turn belong in history; a new
+    /// window is just an active id until its first message is sent.
+    var savedSessions: [ChatSession] {
+        sessions.filter { $0.messageCount > 0 }
+    }
+
     var activeSessionID: String?
     var messages: [ChatMessage] = []
     var draft = ""
@@ -602,12 +610,11 @@ final class AppState {
             return
         }
         let id = "local-\(UUID().uuidString.prefix(6))"
-        let session = ChatSession(id: id, title: "New session", date: Date())
-        sessions.insert(session, at: 0)
         demoTranscripts[id] = []
         activeSessionID = id
         sessionID = id
         messages = []
+        // No history row until the first message; `submit` inserts it.
     }
 
     func restoreSession(_ session: ChatSession) async {
@@ -802,7 +809,7 @@ final class AppState {
         streamTask = Task { [weak self] in
             guard let self else { return }
             let stream = self.runtime.isLive
-                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID, think: self.thinkEnabled)
+                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID, think: self.thinkLevel == "off" ? false : self.thinkLevel)
                 : self.client.demoChat(prompt: text)
             var finalText = ""
             for await event in stream {
@@ -1173,7 +1180,7 @@ final class AppState {
                 )
             )
         }
-        for session in sessions {
+        for session in savedSessions {
             items.append(
                 PaletteItem(
                     id: "session-\(session.id)",

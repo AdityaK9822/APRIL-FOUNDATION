@@ -22,6 +22,7 @@ def test_session_metadata_merge_and_archive_filter(tmp_path):
     store.ensure_session("a")
     store.ensure_session("b")
     store.remember(Turn("a", "user", "hello"))
+    store.remember(Turn("b", "user", "stored"))
 
     assert store.update_session_metadata("a", {"title": "T"}) == {"title": "T"}
     assert store.update_session_metadata("a", {"pinned": True}) == {"title": "T", "pinned": True}
@@ -30,6 +31,9 @@ def test_session_metadata_merge_and_archive_filter(tmp_path):
     assert store.update_session_metadata("gone", {"pinned": True}) is None
     assert [row["id"] for row in store.sessions()] == ["a"]
     assert sorted(row["id"] for row in store.sessions(include_archived=True)) == ["a", "b"]
+
+    store.ensure_session("empty")
+    assert "empty" not in [row["id"] for row in store.sessions(include_archived=True)]
 
 
 def test_history_pages_backwards(tmp_path):

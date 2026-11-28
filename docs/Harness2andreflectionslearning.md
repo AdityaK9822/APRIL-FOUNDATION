@@ -391,8 +391,97 @@
 
 ---
 
+## The selective-learning phase plan
+
+The executable plan from Exchanges 7–10, tracking all planned phases. Locked
+decisions throughout: **curate-then-blind** (intake becomes selective; the
+in-engine adoption choice stays anonymized — the anti-bias invariant), and a
+**separately-configured judge model** (`APRIL_JUDGE_MODEL`/`BASE_URL`/`API_KEY`;
+blank falls back to the runtime model, shared so a provider hot-swap carries it).
+
+### Phase A — The intake gate + select-to-learn (DONE, 2026-11-28)
+
+- `april/learning/intake.py`: deterministic pre-gates (secrets, unapproved
+  public actions — the same machine seams the trait checklist runs) refuse
+  before any model is spent; `ModelIntakeJudge` spends one model call, parsed
+  fail-closed; `DryIntakeJudge` is the offline stand-in.
+- Channel 1 end to end: `POST /api/learning/intake/session` (selected
+  sessions → judge → `Runtime.intake_sessions` → engines), a "Send to learning"
+  item in the macOS session-row menu, and the passive-learning toggle
+  (`APRIL_PASSIVE_LEARNING` env + `GET|PUT /api/settings/learning` + a
+  Settings-sheet switch) riding `Runtime._learn` — **off by default, learning
+  is never silent**.
+- Verified live: the gate judged the real default session and rejected it as
+  chit-chat with a stated reason. Self-check pin: `ok: learning intake gate +
+  select-to-learn`. Ledger and `selection.py` blindness untouched.
+
+### Phase B — The evidence experiment (BUILT, 2026-11-28; live leg running)
+
+`april/learning/experiment.py` + `scripts/learning_experiment.py`: the loop
+nobody had run, measured. The ledger task on **APRIL's own editable surface**,
+whose baseline harness carries a seeded bug ("positive-only filter"); the
+deliverable states whether the run improved.
+
+- **Cycle 1** measures the buggy baseline (bases fail), runs the full
+  recursion — k base rollouts, INV/DOM proposals, aggregate/compose, **blind
+  selection** (k=2 live; k=1 takes the trivial-selection path offline), a real
+  harness change adopted, lessons written to the library.
+- **Cycle 2** rebases the adapter on the adopted tree and re-measures: do the
+  *bases* now pass? That is the compounding question — improvement persisting
+  into the next baseline, not just one lucky candidate.
+- **Offline leg (proven):** the deterministic proposer/selector pins it end to
+  end — cycle 1 chooses `improved: true` with a non-base tree, cycle 2's bases
+  all pass, ledger exact at R=4k/P=3k. Standing self-check pin: `ok: learning
+  experiment compounds offline` (34 checks total, 12 pytest).
+- **Live leg:** the native Proposer over the configured model — the first
+  real-model run of the full recursion in APRIL's history. Report at
+  `runs/experiment/experiment-report.json`.
+
+### Phase C — Channel 2: data → workflow learning (PLANNED)
+
+`POST /api/learning/intake/data` (files/text in any format) → the model
+authors a workflow → the workflow becomes `Trace` evidence for the existing
+`workflow` engine (`WorkflowTarget` exists, already wired in `april/app.py`
+when an adapter is present). macOS: a "Learn from data" affordance in the
+Workflows tab. Same judge, same pre-gates, same privacy discipline.
+
+### Phase D — Channel 3: reflection learning (PLANNED)
+
+The only channel that touches the LLM seam: extend `april/llm/base.py`
+`ChatReply`/stream deltas to carry reasoning text (think traces), persist
+reasoning as a distinct evidence type in memory, admit curated traces through
+the same judge. The engine then learns about *thinking efficiently* — tool
+ordering, dead ends, verification habits.
+
+### Standing invariants (checked after every phase)
+
+- Ledger exactness — intake and experiments add zero uncounted stages;
+  `selection.py` blindness untouched.
+- Offline self-checks green with no model, no network, no device.
+- Fail-closed semantics everywhere a model is optional: the judge, the
+  proposer, the gate.
+- CLAUDE.md updated in the same change as each behavior.
+
+---
+
 ## Session state at close of record
 
-- **Decisions locked:** curate-then-blind at adoption; separately-configured judge model (config-only seam, runtime model as default until one exists); three intake channels (select-to-learn + passive toggle, data-to-workflow, reflection learning).
-- **Files changed this session:** `apps/april-mac/Sources/AprilDesktop/Models.swift` (session history fixes), `april/app.py` (`ensure_session("default")` at startup), `docs/spec/phase-plans.md` **deleted** (CLAUDE.md's doc-set reference to it is now stale), this document created.
-- **Not yet built:** the selective-learning intake system itself — the executable plan exists only in this record (Exchanges 7–10); implementation requires a new session/agent.
+- **Decisions locked:** curate-then-blind at adoption; separately-configured
+  judge model (config-only seam, runtime model as the working default); three
+  intake channels.
+- **Phase A done** (intake gate, select-to-learn, passive toggle — verified
+  live). **Phase B built** (offline compounding proven; live leg in flight).
+  **Phases C and D planned**, not started.
+- **Files changed this session:** `apps/april-mac/Sources/AprilDesktop/Models.swift`
+  (session history fixes + learning actions), `SidebarView.swift` (menu item),
+  `OverlaysAndModals.swift` (learning card), `AprilRuntimeClient.swift`
+  (intake/settings routes), `april/app.py` (`ensure_session("default")` +
+  judge wiring), `april/config/settings.py` (judge + passive knobs),
+  `april/runtime/agent.py` (gated `_learn`, `intake_sessions`),
+  `april/api/app.py` (intake + learning-settings routes),
+  `april/learning/{intake,experiment}.py` (new), `scripts/learning_experiment.py`
+  (new), `tests/test_april_api.py` (2 new route tests),
+  `docs/spec/phase-plans.md` **deleted** (CLAUDE.md's doc-set reference to it
+  is now stale), this document created and updated.
+- `.env` gained `APRIL_LEARN_TARGETS="memory,device"` so admitted evidence
+  actually learns.

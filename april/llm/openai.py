@@ -30,6 +30,10 @@ class OpenAIModel:
             payload["tools"] = req.tools
         if req.response_format:
             payload["response_format"] = req.response_format
+        if isinstance(req.think, str) and req.think.lower() not in ("", "off", "false"):
+            payload["reasoning_effort"] = req.think.lower()
+        elif req.think is False:
+            payload["reasoning_effort"] = "none"
         return payload
 
     def complete(self, req: ChatRequest) -> ChatReply:

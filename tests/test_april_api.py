@@ -61,6 +61,8 @@ def test_sessions_and_retired_routes(tmp_path):
     assert created["session_id"].startswith("session-")
     current = client.get("/api/session/current").json()
     assert current["session_id"] == created["session_id"]
+    # A new session is only an id until the first turn is stored.
+    assert client.get("/api/sessions").json()["sessions"] == []
     assert client.get("/api/sessions").json()["available"] is True
     assert isinstance(client.get("/api/skills").json()["skills"], list)
     assert isinstance(client.get("/api/tools").json()["tools"], list)

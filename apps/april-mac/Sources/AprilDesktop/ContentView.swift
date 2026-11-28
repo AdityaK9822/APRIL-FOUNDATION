@@ -45,13 +45,19 @@ struct ContentView: View {
         .background(Theme.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $app.configOpen) {
-            ConfigSheet().environment(app)
+            ConfigSheet()
+                .environment(app)
+                .presentationBackground(.clear)
         }
         .sheet(isPresented: $app.mcpAddOpen) {
-            MCPAddSheet().environment(app)
+            MCPAddSheet()
+                .environment(app)
+                .presentationBackground(.clear)
         }
         .sheet(item: $app.selectedArtifact) { artifact in
-            ArtifactSheet(artifact: artifact).environment(app)
+            ArtifactSheet(artifact: artifact)
+                .environment(app)
+                .presentationBackground(.clear)
         }
         .task { await app.boot() }
     }

@@ -243,6 +243,7 @@ class SQLiteMemory:
             "COUNT(c.id) AS message_count "
             "FROM sessions s LEFT JOIN conversations c ON c.session_id = s.id "
             "GROUP BY s.id, s.created_at, s.metadata "
+            "HAVING COUNT(c.id) > 0 "
             "ORDER BY COALESCE(last_message_at, s.created_at) DESC LIMIT ?",
             (max(1, int(limit)),),
         )

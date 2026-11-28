@@ -19,7 +19,8 @@ class BodyTool:
                 name="body_read",
                 description=(
                     "Read a limb's telemetry. Omit device_id to list every known limb "
-                    "with its kind, risk level and address."
+                    "with its kind, risk level and address. A limb's reply carries its "
+                    "own state, e.g. an ESP32's `pins` list (pin, mode, level, ADC, PWM)."
                 ),
                 parameters={
                     "type": "object",
@@ -35,9 +36,12 @@ class BodyTool:
             ToolSchema(
                 name="body_write",
                 description=(
-                    "Command a limb. The command dict is the limb's own contract; the "
-                    "reference firmware speaks {\"pin\": 2, \"state\": \"high\"}. The "
-                    "reply is the limb's post-command state."
+                    "Command a limb; the reply is its post-command state. The reference "
+                    "ESP32 firmware speaks {\"pin\":2,\"state\":\"high\"|\"low\"|\"toggle\"}, "
+                    "{\"pin\":2,\"mode\":\"output\"|\"input\"|\"input_pullup\"|\"input_pulldown\"}, "
+                    "{\"pin\":2,\"pwm\":0-255} (5 kHz, 8-bit), or {\"pins\":[...]} to apply "
+                    "several in order. Read the limb first: its `pins` list is the "
+                    "controllable surface (input-only pins refuse drive commands)."
                 ),
                 parameters={
                     "type": "object",

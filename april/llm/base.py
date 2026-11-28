@@ -34,8 +34,7 @@ class ChatRequest:
     response_format: dict | None = None
     # ``False`` asks a reasoning model to skip its thinking; ``None`` keeps the
     # provider's default.
-    think: bool | None = None
-
+    think: Any = None
 
 @dataclass
 class ChatReply:

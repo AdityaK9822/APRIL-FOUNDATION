@@ -7,7 +7,7 @@ struct SidebarView: View {
     private var groups: [(String, [ChatSession])] {
         let order = ["Today", "Yesterday", "Previous 7 days", "Older"]
         var buckets: [String: [ChatSession]] = [:]
-        for session in app.sessions where !session.pinned && !session.archived {
+        for session in app.savedSessions where !session.pinned && !session.archived {
             buckets[groupName(session.date), default: []].append(session)
         }
         return order.compactMap { name in
@@ -17,13 +17,13 @@ struct SidebarView: View {
     }
 
     private var pinnedSessions: [ChatSession] {
-        app.sessions
+        app.savedSessions
             .filter { $0.pinned && !$0.archived }
             .sorted { $0.date > $1.date }
     }
 
     private var archivedSessions: [ChatSession] {
-        app.sessions
+        app.savedSessions
             .filter(\.archived)
             .sorted { $0.date > $1.date }
     }
@@ -50,7 +50,7 @@ struct SidebarView: View {
                         }
                     }
 
-                    if app.sessions.isEmpty {
+                    if app.savedSessions.isEmpty {
                         EmptyState(
                             icon: "bubble.left.and.bubble.right",
                             title: "No sessions yet",

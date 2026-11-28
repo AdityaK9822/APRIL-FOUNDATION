@@ -1,4 +1,133 @@
+import AppKit
 import SwiftUI
+
+// MARK: - Glass (macOS vibrancy)
+
+struct VisualEffectView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode
+    var state: NSVisualEffectView.State = .active
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+    }
+}
+
+struct GlassSurfaceModifier: ViewModifier {
+    let shape: AnyShape
+    var material: NSVisualEffectView.Material = .popover
+    var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
+    var emphasized: Bool = false
+    var castsShadow: Bool = false
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    if reduceTransparency {
+                        shape.fill(Theme.card)
+                    } else {
+                        VisualEffectView(material: material, blendingMode: blendingMode)
+                            .clipShape(shape)
+                        shape.fill(emphasized ? Theme.glassActive : Theme.glassTint)
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Theme.glassHighlight.opacity(emphasized ? 0.55 : 0.30),
+                                    .clear
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    }
+                }
+            }
+            .overlay {
+                shape.stroke(Theme.glassBorder, lineWidth: 0.75)
+            }
+            .overlay {
+                shape.stroke(
+                    LinearGradient(
+                        colors: [Theme.glassHighlight, .clear, .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
+            }
+            .shadow(
+                color: castsShadow ? Theme.glassShadow : .clear,
+                radius: castsShadow ? 20 : 0,
+                y: castsShadow ? 10 : 0
+            )
+    }
+}
+
+extension View {
+    func glassSurface(
+        radius: CGFloat = Radius.md,
+        material: NSVisualEffectView.Material = .popover,
+        blendingMode: NSVisualEffectView.BlendingMode = .withinWindow,
+        emphasized: Bool = false,
+        castsShadow: Bool = false
+    ) -> some View {
+        modifier(
+            GlassSurfaceModifier(
+                shape: AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)),
+                material: material,
+                blendingMode: blendingMode,
+                emphasized: emphasized,
+                castsShadow: castsShadow
+            )
+        )
+    }
+
+    func glassCapsule(
+        material: NSVisualEffectView.Material = .popover,
+        blendingMode: NSVisualEffectView.BlendingMode = .withinWindow,
+        emphasized: Bool = false,
+        castsShadow: Bool = false
+    ) -> some View {
+        modifier(
+            GlassSurfaceModifier(
+                shape: AnyShape(Capsule()),
+                material: material,
+                blendingMode: blendingMode,
+                emphasized: emphasized,
+                castsShadow: castsShadow
+            )
+        )
+    }
+}
+
+/// Full-window glass for sheets and borderless panels. `behindWindow` samples
+/// what is behind the window, so the window itself must be transparent.
+struct GlassWindowBackground: View {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Theme.canvas
+        } else {
+            VisualEffectView(material: material, blendingMode: .behindWindow)
+                .ignoresSafeArea()
+        }
+    }
+}
 
 // MARK: - Button (ported from shadcn `button`)
 
@@ -146,21 +275,30 @@ struct Card<Content: View>: View {
     var fill: Color = Theme.card
     var border: Color = Theme.hairline
     var lineWidth: CGFloat = 0.75
+    var glass: Bool = false
+    var castsShadow: Bool = false
 
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) {
+        let panel = VStack(alignment: .leading, spacing: spacing) {
             content()
         }
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface(
-            radius: radius,
-            fill: fill,
-            border: isHovering ? Theme.accent.opacity(0.35) : border,
-            lineWidth: isHovering ? 1 : lineWidth
-        )
+
+        Group {
+            if glass {
+                panel.glassSurface(radius: radius, castsShadow: castsShadow)
+            } else {
+                panel.cardSurface(
+                    radius: radius,
+                    fill: isHovering ? Theme.hover : fill,
+                    border: isHovering ? Theme.accent.opacity(0.35) : border,
+                    lineWidth: isHovering ? 1 : lineWidth
+                )
+            }
+        }
     }
 }
 
@@ -321,6 +459,7 @@ struct Callout: View {
     var code: String?
     var detail: String?
     var variant: Variant = .info
+    var fill: Color = Theme.card
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -356,7 +495,10 @@ struct Callout: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface(border: variant == .warning ? Theme.ink.opacity(0.5) : Theme.hairline)
+        .cardSurface(
+            fill: fill,
+            border: variant == .warning ? Theme.ink.opacity(0.5) : Theme.hairline
+        )
     }
 }
 
@@ -377,7 +519,7 @@ struct Tabs<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(Capsule().fill(Theme.pill))
+        .glassCapsule()
     }
 
     private func trigger(_ option: (value: Value, label: String)) -> some View {
@@ -394,9 +536,11 @@ struct Tabs<Value: Hashable>: View {
                 .frame(height: 24)
                 .background {
                     if selected {
-                        Capsule()
-                            .fill(Theme.card)
-                            .matchedGeometryEffect(id: "tab", in: namespace)
+                        ZStack {
+                            Capsule().fill(Theme.glassActive)
+                            Capsule().strokeBorder(Theme.glassBorder, lineWidth: 0.5)
+                        }
+                        .matchedGeometryEffect(id: "tab", in: namespace)
                     }
                 }
                 .contentShape(Capsule())

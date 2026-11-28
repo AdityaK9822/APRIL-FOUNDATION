@@ -4,6 +4,10 @@ struct ComposerView: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 48
+    @State private var modelPickerOpen = false
+    @State private var availableModels: [String] = []
+    @State private var pullName = ""
+    @State private var modelStatus: String?
 
     private var showSuggestions: Bool {
         app.draft.hasPrefix("/") && !app.draft.contains(" ")
@@ -244,32 +248,97 @@ struct ComposerView: View {
 
             Spacer(minLength: 4)
 
-            Button { app.thinkEnabled.toggle() } label: {
+            Button { modelPickerOpen.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 13))
+                    Text("Models")
+                        .font(Typeface.micro)
+                }
+                .foregroundStyle(Theme.muted)
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .background(Capsule().fill(Theme.pill))
+            }
+            .buttonStyle(TactileButtonStyle())
+            .popover(isPresented: $modelPickerOpen) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Models from provider").font(Typeface.uiMedium).foregroundStyle(Theme.ink)
+                    if availableModels.isEmpty {
+                        Text("No models loaded").font(Typeface.micro).foregroundStyle(Theme.muted)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(availableModels, id: \.self) { m in
+                                    Button {
+                                        Task {
+                                            _ = try? await app.client.updateLLMSettings(
+                                                provider: app.llm.provider,
+                                                baseURL: app.llm.baseURL,
+                                                model: m,
+                                                apiKey: ""
+                                            )
+                                            app.llm.model = m
+                                        }
+                                    } label: {
+                                        Text(m).font(Typeface.micro).foregroundStyle(Theme.bodyText)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                    HStack {
+                        TextField("pull model name", text: $pullName)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Pull") {
+                            let name = pullName
+                            Task {
+                                modelStatus = "Pulling \(name)…"
+                                try? await app.client.pullModel(name: name)
+                                availableModels = (try? await app.client.fetchModels()) ?? availableModels
+                                modelStatus = "Done"
+                            }
+                        }
+                        .disabled(pullName.isEmpty)
+                    }
+                    if let s = modelStatus { Text(s).font(Typeface.micro).foregroundStyle(Theme.muted) }
+                    Button("Refresh") {
+                        Task { availableModels = (try? await app.client.fetchModels()) ?? [] }
+                    }
+                }
+                .padding(12)
+                .frame(width: 280)
+            }
+            .task { availableModels = (try? await app.client.fetchModels()) ?? [] }
+
+            Button {
+                let levels = ["off", "low", "medium", "high"]
+                let idx = levels.firstIndex(of: app.thinkLevel) ?? 0
+                app.thinkLevel = levels[(idx + 1) % levels.count]
+            } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "brain.head.profile")
                         .font(.system(size: 13))
-                    Text("Think")
+                    Text(app.thinkLevel == "off" ? "Think" : "Think: \(app.thinkLevel)")
                         .font(Typeface.micro)
                 }
-                .foregroundStyle(app.thinkEnabled ? Theme.accent : Theme.muted)
+                .foregroundStyle(app.thinkLevel == "off" ? Theme.muted : Theme.accent)
                 .padding(.horizontal, 8)
                 .frame(height: 32)
                 .background(Capsule().fill(Theme.pill))
                 .overlay(
                     Capsule().strokeBorder(
-                        app.thinkEnabled ? Theme.accent.opacity(0.55) : .clear,
+                        app.thinkLevel == "off" ? .clear : Theme.accent.opacity(0.55),
                         lineWidth: 1
                     )
                 )
             }
             .buttonStyle(TactileButtonStyle())
-            .help(
-                app.thinkEnabled
-                    ? "Thinking is on — the model reasons before answering"
-                    : "Thinking is off — faster replies"
-            )
-            .accessibilityLabel("Toggle model thinking")
-            .accessibilityValue(app.thinkEnabled ? "on" : "off")
+            .help("Cycle thinking level: off → low → medium → high")
+            .accessibilityLabel("Thinking level")
+            .accessibilityValue(app.thinkLevel)
 
             Button { app.configOpen = true } label: {
                 HStack(spacing: 5) {
