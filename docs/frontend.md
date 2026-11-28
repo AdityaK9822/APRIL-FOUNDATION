@@ -377,6 +377,7 @@ width is fixed at 256pt.
 | Muted | `#52525B` | `#A1A1AA` |
 | Accent (amethyst) | `#7B3FA0` | `#B98FE8` |
 | On accent | `#FFFFFF` | `#09090B` |
+| Glass charcoal tint | `#16171A` @ 15% | `#16171A` @ 34% |
 
 Three colours: white, black, and one amethyst. Every grey above is a tint of the
 first two; there is no second or third hue.
@@ -400,8 +401,10 @@ first two; there is no second or third hue.
 - Glass: on macOS 26+ the glass surfaces use the native Liquid Glass effect
   (`glassEffect`, which refracts/lenses the backdrop, not just blur+brighten).
   `glassPanel()` backs both sidebars, the split-pane source rails, and the
-  dock; `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, the
-  floating live-devices widget, and quick entry. Sheet windows keep
+  dock with the clearer `.clear` glass variant, tinted by the charcoal token
+  (`#16171A` at 15% light / 34% dark) so it is smoky but still see-through;
+  `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, the floating
+  live-devices widget, and quick entry. Sheet windows keep
   `GlassWindowBackground` (`.behindWindow`) plus
   `.presentationBackground(.clear)`. On macOS 15–25 the same tokens fall back
   to `NSVisualEffectView` material, a thin white lift, one 0.6pt border, and a

@@ -61,6 +61,12 @@ extension Theme {
     }
     static var glassHighlight: Color { Color.white.opacity(0.28) }
     static var glassShadow: Color { Color.black.opacity(0.22) }
+
+    /// The one tint allowed on panel glass: a neutral charcoal that keeps the
+    /// lens smoky without hiding the backdrop.
+    static var glassCharcoal: Color {
+        adaptive(0x16171A, 0x16171A, lightAlpha: 0.15, darkAlpha: 0.34)
+    }
 }
 
 enum Radius {

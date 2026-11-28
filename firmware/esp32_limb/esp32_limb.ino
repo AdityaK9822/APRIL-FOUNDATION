@@ -24,8 +24,8 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 
-const char* WIFI_SSID = "";              // empty -> serial mode
-const char* WIFI_PASS = "";
+const char* WIFI_SSID = "iPhone 17";              // empty -> serial mode
+const char* WIFI_PASS = "1234567890";
 const char* LIMB_TOKEN = "";             // empty -> open LAN access; else ?token=…
 const char* LIMB_ID = "esp32-limb";
 

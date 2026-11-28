@@ -157,7 +157,6 @@ extension View {
 /// workspace stays visible through it.
 struct GlassPanelBackground: View {
     var material: NSVisualEffectView.Material = .underWindowBackground
-    var tint: Color = Theme.glassTint
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder
@@ -165,13 +164,14 @@ struct GlassPanelBackground: View {
         if #available(macOS 26.0, *), !reduceTransparency {
             Rectangle()
                 .fill(.clear)
-                .glassEffect(.regular, in: Rectangle())
+                .background(Theme.glassCharcoal)
+                .glassEffect(.clear, in: Rectangle())
         } else if reduceTransparency {
             Theme.sidebar
         } else {
             ZStack {
                 VisualEffectView(material: material, blendingMode: .withinWindow)
-                tint
+                Theme.glassCharcoal
                 LinearGradient(
                     colors: [Theme.glassHighlight.opacity(0.06), .clear],
                     startPoint: .top,
@@ -188,7 +188,9 @@ struct GlassPanelModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *), !reduceTransparency {
-            content.glassEffect(.regular, in: Rectangle())
+            content
+                .background(Theme.glassCharcoal)
+                .glassEffect(.clear, in: Rectangle())
         } else {
             content.background(GlassPanelBackground())
         }
@@ -1008,7 +1010,7 @@ struct SourceRail<Content: View>: View {
             .padding(8)
         }
         .scrollIndicators(.hidden)
-        .glassPanel()
+        .background(Theme.canvas)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(Theme.hairline)

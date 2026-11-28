@@ -8,7 +8,7 @@ struct TopDockBarView: View {
     @State private var width: CGFloat = 1280
     @State private var hoveringTab: TopDockTab?
     @State private var hoveringRuntime = false
-    @State private var alertPulse = false
+    @State private var alertShown = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -76,10 +76,8 @@ struct TopDockBarView: View {
         )
         .onPreferenceChange(DockWidthKey.self) { width = $0 }
         .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                alertPulse = true
-            }
+            guard !reduceMotion else { alertShown = true; return }
+            withAnimation(.easeOut(duration: 0.35)) { alertShown = true }
         }
     }
 
@@ -98,8 +96,8 @@ struct TopDockBarView: View {
                 }
                 if hasLiveDot(tab) {
                     Circle().fill(Theme.accent).frame(width: 4, height: 4)
-                        .opacity(alertPulse ? 1 : 0.35)
-                        .scaleEffect(alertPulse ? 1.15 : 0.9)
+                        .opacity(alertShown ? 1 : 0)
+                        .offset(y: alertShown ? 0 : -6)
                 }
             }
             .foregroundStyle(selected ? Theme.ink : Theme.bodyText)
@@ -108,8 +106,10 @@ struct TopDockBarView: View {
             .overlay {
                 if hasLiveDot(tab) && !selected {
                     RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .strokeBorder(Theme.accent.opacity(alertPulse ? 0.85 : 0.3), lineWidth: 1)
-                        .shadow(color: Theme.accent.opacity(alertPulse ? 0.45 : 0.1), radius: 5)
+                        .strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1)
+                        .shadow(color: Theme.accent.opacity(0.2), radius: 4)
+                        .opacity(alertShown ? 1 : 0)
+                        .offset(y: alertShown ? 0 : -6)
                 }
             }
             .background {
