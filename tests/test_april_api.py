@@ -1,9 +1,11 @@
 from pathlib import Path
 
+import json
+
 from fastapi.testclient import TestClient
 
 from april.api.app import create_app
-from april.body import FakeDevices
+from april.body import CompositeDevices, FakeDevices, LimbRegistry
 from april.events import EventBus
 from april.learning import Engine, InMemoryLessonStore, MemoryTarget
 from april.learning.intake import DryIntakeJudge
@@ -16,7 +18,7 @@ from april.tools import BuiltinSource, McpRegistry, Toolset
 from april.tools.skills import SkillLoader, SkillsSource
 
 
-def _runtime(tmp_path: Path, sources=None) -> Runtime:
+def _runtime(tmp_path: Path, sources=None, devices=None) -> Runtime:
     return Runtime(
         FakeModel([ChatReply(text="hello")]),
         "test",
@@ -30,7 +32,7 @@ def _runtime(tmp_path: Path, sources=None) -> Runtime:
         ),
         Toolset(sources or [BuiltinSource(workspace=tmp_path)]),
         EventBus(),
-        FakeDevices(),
+        devices or FakeDevices(),
     )
 
 
@@ -418,3 +420,123 @@ def test_learning_intake_reflection(tmp_path):
     ).json()["records"]
     assert records[0]["admitted"] is True
     assert records[0]["lessons"] == ["memory"]
+
+
+def test_body_registration(tmp_path):
+    """Add in the UI → the agent's own body_read sees it → delete removes it."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    class LimbHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            payload = json.dumps(
+                {"gpio": {"2": "high"}, "uptime_ms": 1, "pins": [{"pin": 2}]}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), LimbHandler)
+    Thread(target=server.serve_forever, daemon=True).start()
+
+    registry = LimbRegistry(tmp_path / "limbs.json")
+    body = CompositeDevices([registry])
+    runtime = _runtime(tmp_path, devices=body)
+    client = TestClient(
+        create_app(
+            runtime,
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+    try:
+        assert client.get("/api/body").json() == {"devices": [], "registry": True}
+
+        created = client.post(
+            "/api/body",
+            json={
+                "name": "Bench Lamp",
+                "transport": "http",
+                "address": f"http://127.0.0.1:{server.server_port}/",
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["id"] == "bench-lamp"
+
+        rows = client.get("/api/body").json()["devices"]
+        assert rows == [
+            {
+                "id": "bench-lamp",
+                "name": "Bench Lamp",
+                "kind": "esp32",
+                "risk": "low",
+                "address": f"http://127.0.0.1:{server.server_port}/",
+                "source": "registry",
+                "removable": True,
+            }
+        ]
+
+        # The agent's tool reads the same registry: no restart, no second path.
+        tools = BuiltinSource(workspace=tmp_path, devices=body)
+        assert "bench-lamp" in tools.dispatch("body_read", {}).content
+
+        probe = client.post("/api/body/bench-lamp/test").json()
+        assert probe["ok"] is True and '"high"' in probe["summary"]
+        assert probe["latency_ms"] >= 0
+
+        # Refusals never reach disk.
+        assert (
+            client.post(
+                "/api/body",
+                json={
+                    "name": "Bench Lamp",
+                    "transport": "http",
+                    "address": "http://x/",
+                },
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/body",
+                json={"name": "Bad", "transport": "serial", "address": "usb0"},
+            ).status_code
+            == 422
+        )
+        assert [row["id"] for row in client.get("/api/body").json()["devices"]] == [
+            "bench-lamp"
+        ]
+
+        assert client.delete("/api/body/bench-lamp").json()["status"] == "deleted"
+        assert client.get("/api/body").json()["devices"] == []
+        assert "bench-lamp" not in tools.dispatch("body_read", {}).content
+        assert client.delete("/api/body/bench-lamp").status_code == 404
+        assert client.post("/api/body/missing/test").status_code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # A runtime whose body is not registry-backed refuses writes honestly.
+    plain = TestClient(
+        create_app(
+            _runtime(tmp_path),
+            registry=McpRegistry(tmp_path / "mcp2.json"),
+            patterns=PatternStore(tmp_path / "p2.db"),
+        )
+    )
+    assert plain.get("/api/body").json()["registry"] is False
+    assert (
+        plain.post(
+            "/api/body",
+            json={"name": "x", "transport": "http", "address": "http://x/"},
+        ).status_code
+        == 409
+    )
+    assert plain.delete("/api/body/fake").status_code == 409
+    probe = plain.post("/api/body/fake/test").json()
+    assert probe["ok"] is True and "temperature" in probe["summary"]

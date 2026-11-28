@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .body import CompositeDevices, ESP32Devices, SerialDevices
+from .body import CompositeDevices, ESP32Devices, LimbRegistry, SerialDevices
 from .config import Settings
 from .events import EventBus, FileSink
 from .learning.engine import Engine
@@ -43,7 +43,7 @@ def build(
     mcp = McpSource(McpRegistry())
     if start_mcp:
         mcp.start()
-    devices = CompositeDevices([ESP32Devices(), SerialDevices()])
+    devices = CompositeDevices([ESP32Devices(), SerialDevices(), LimbRegistry()])
     tools = Toolset([BuiltinSource(workspace_path, devices), skills, mcp])
 
     events = EventBus()

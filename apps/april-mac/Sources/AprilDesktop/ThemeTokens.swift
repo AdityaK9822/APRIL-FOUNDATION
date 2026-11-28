@@ -65,7 +65,7 @@ extension Theme {
     /// The one tint allowed on panel glass: a neutral charcoal that keeps the
     /// lens smoky without hiding the backdrop.
     static var glassCharcoal: Color {
-        adaptive(0x16171A, 0x16171A, lightAlpha: 0.15, darkAlpha: 0.34)
+        adaptive(0x16171A, 0x16171A, lightAlpha: 0.20, darkAlpha: 0.75)
     }
 }
 

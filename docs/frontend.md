@@ -123,6 +123,10 @@ missing` badge, because the API exposes no persona route.
 | `GET /api/mcp/servers` | registry list |
 | `POST/PATCH/DELETE /api/mcp/servers/{id}` | registry CRUD |
 | `POST /api/mcp/servers/{id}/test` | record/probe validation |
+| `GET /api/body` | limbs (env + app-registered) with `source`/`removable` |
+| `POST /api/body` | register a limb (`name`, `transport` http\|serial, `address`, `risk`) |
+| `DELETE /api/body/{id}` | remove an app-registered limb |
+| `POST /api/body/{id}/test` | real read over the limb's transport |
 | `GET /api/patterns` | experience patterns |
 | `PATCH /api/patterns/{id}/status` | approve / reject / candidate |
 | `GET /api/settings/llm` | provider, endpoint, model, `key_set` |
@@ -159,7 +163,6 @@ These show `Not wired` cards rather than fabricated data:
 
 | Surface | Missing route |
 |---|---|
-| Body telemetry | `GET /api/body` (`Runtime.device_status()` is unrouted; read/write limb tools exist for the agent) |
 | Learning lessons | `GET /api/lessons` (`runs/lessons.jsonl` is real, unread by the API) |
 | Runtime status | `GET /api/status` (model, base URL, persona, learn targets) |
 | Persona profiles | `GET /api/persona`, profile writes |
@@ -167,8 +170,10 @@ These show `Not wired` cards rather than fabricated data:
 | Workflows | `POST /api/workflows/run` (no engine wired into `build()`) |
 | Ephemeral mode | a `remember: false` turn flag |
 
-Actuation is never presented as available: `april/body/esp32.py` has no GPIO
-write path, so the Body tab renders locked, disabled controls.
+Actuation is not a UI control: `body_write` is the agent's tool, and the Body
+tab shows the telemetry a limb returned rather than pretending a pin panel
+exists. A high-risk limb still refuses every write until an approval surface
+lands.
 
 ---
 
@@ -277,8 +282,9 @@ Pin/Unpin, Rename…, Archive/Unarchive, Delete… (confirmed), and Copy session
 Collapsed pill → hover expands a telemetry peek → click opens Body. The pill is
 anchored top-right and never moves; the peek drops below it (opacity +
 scale 0.98 from the top-trailing corner, 0.26s spring). It does not reserve
-layout space, so the card overlays content by design. In live mode with no body
-route it says `Live Devices · —` and the peek explains the missing route.
+layout space, so the card overlays content by design. In live mode with no
+limbs it says `Live Devices · —` and the peek points at the Body tab's
+registration form.
 
 ### Omitted from v1
 
@@ -377,7 +383,7 @@ width is fixed at 256pt.
 | Muted | `#52525B` | `#A1A1AA` |
 | Accent (amethyst) | `#7B3FA0` | `#B98FE8` |
 | On accent | `#FFFFFF` | `#09090B` |
-| Glass charcoal tint | `#16171A` @ 15% | `#16171A` @ 34% |
+| Glass charcoal tint | `#16171A` @ 20% | `#16171A` @ 75% |
 
 Three colours: white, black, and one amethyst. Every grey above is a tint of the
 first two; there is no second or third hue.
@@ -402,7 +408,7 @@ first two; there is no second or third hue.
   (`glassEffect`, which refracts/lenses the backdrop, not just blur+brighten).
   `glassPanel()` backs both sidebars, the split-pane source rails, and the
   dock with the clearer `.clear` glass variant, tinted by the charcoal token
-  (`#16171A` at 15% light / 34% dark) so it is smoky but still see-through;
+  (`#16171A` at 20% light / 75% dark) so it is smoky but still see-through;
   `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, the floating
   live-devices widget, and quick entry. Sheet windows keep
   `GlassWindowBackground` (`.behindWindow`) plus

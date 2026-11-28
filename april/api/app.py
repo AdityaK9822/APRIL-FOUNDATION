@@ -1,13 +1,14 @@
 """Thin FastAPI front door over the Runtime.
 
 Core routes: health, events (SSE + replay), chat (SSE), sessions, skills,
-tools, MCP registry CRUD, and learning patterns. The old ADE/harness/browser
-routes are retired with an explicit 410: the persona is now ``april/persona``
-and the harness engine is ``april/learning``.
+tools, MCP registry CRUD, the limb (body) registry, and learning patterns. The
+old ADE/harness/browser routes are retired with an explicit 410: the persona is
+now ``april/persona`` and the harness engine is ``april/learning``.
 """
 
 import asyncio
 import json
+import time
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -20,6 +21,12 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
     from pydantic import BaseModel
 
     from ..memory.patterns import PatternStore
+    from ..body.limbs import (
+        DuplicateLimb,
+        LimbError,
+        LimbRegistry,
+        UnknownLimb,
+    )
     from ..tools.mcp.registry import (
         DuplicateName,
         McpRegistry,
@@ -59,6 +66,12 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         url: Optional[str] = None
         env: Optional[dict[str, str]] = None
         enabled: Optional[bool] = None
+
+    class LimbIn(BaseModel):
+        name: str
+        transport: str = "http"
+        address: str
+        risk: str = "low"
 
     class LLMIn(BaseModel):
         base_url: str
@@ -122,6 +135,11 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
                 refresh()
             except Exception:
                 pass
+
+    def _limbs():
+        devices = getattr(_runtime(), "devices", None)
+        sources = getattr(devices, "sources", [])
+        return next((source for source in sources if isinstance(source, LimbRegistry)), None)
 
     def _title_if_needed(runtime, session_id: str, message: str) -> None:
         """Name a session from its first user turn, once."""
@@ -416,6 +434,90 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
             return app.state.registry.test(server_id)
         except RegistryError as exc:
             raise _mcp_error(exc)
+
+    @app.get("/api/body")
+    def body_list() -> dict:
+        registry = _limbs()
+        registered = {row.get("id") for row in registry.records()} if registry else set()
+        devices = getattr(_runtime(), "devices", None)
+        rows = [
+            {
+                "id": device.id,
+                "name": device.name,
+                "kind": device.kind,
+                "risk": device.risk,
+                "address": device.address,
+                "source": "registry" if device.id in registered else "env",
+                "removable": device.id in registered,
+            }
+            for device in (devices.devices() if devices is not None else [])
+        ]
+        return {"devices": rows, "registry": registry is not None}
+
+    @app.post("/api/body", status_code=201)
+    def body_create(body: LimbIn) -> dict:
+        registry = _limbs()
+        if registry is None:
+            raise HTTPException(
+                status_code=409, detail="no limb registry is mounted in this runtime"
+            )
+        devices = getattr(_runtime(), "devices", None)
+        taken = {device.id for device in devices.devices()} if devices is not None else set()
+        try:
+            return registry.add(
+                name=body.name,
+                transport=body.transport,
+                address=body.address,
+                risk=body.risk,
+                taken=taken,
+            )
+        except DuplicateLimb as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except LimbError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    @app.delete("/api/body/{device_id}")
+    def body_delete(device_id: str) -> dict:
+        registry = _limbs()
+        if registry is None:
+            raise HTTPException(
+                status_code=409, detail="no limb registry is mounted in this runtime"
+            )
+        try:
+            registry.delete(device_id)
+        except UnknownLimb:
+            devices = getattr(_runtime(), "devices", None)
+            known = (
+                {device.id for device in devices.devices()} if devices is not None else set()
+            )
+            if device_id in known:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "registered by .env (APRIL_ESP32_DEVICES / APRIL_SERIAL_DEVICES); "
+                        "edit .env and restart to remove it"
+                    ),
+                )
+            raise HTTPException(status_code=404, detail=f"unknown limb id: {device_id!r}")
+        return {"status": "deleted", "id": device_id}
+
+    @app.post("/api/body/{device_id}/test")
+    def body_test(device_id: str) -> dict:
+        """Probe one limb through the body seam — the same read `body_read` performs."""
+        devices = getattr(_runtime(), "devices", None)
+        if devices is None or not any(
+            device.id == device_id for device in devices.devices()
+        ):
+            raise HTTPException(status_code=404, detail=f"unknown limb id: {device_id!r}")
+        started = time.monotonic()
+        telemetry = devices.read(device_id)
+        return {
+            "id": device_id,
+            "ok": telemetry.ok,
+            "error": telemetry.error,
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "summary": json.dumps(telemetry.data, ensure_ascii=False) if telemetry.data else "",
+        }
 
     @app.get("/api/patterns")
     def patterns_list(

@@ -96,67 +96,261 @@ private struct PanelCard<Content: View>: View {
 struct BodyTabView: View {
     @Environment(AppState.self) private var app
     @State private var selectedID: String?
+    @State private var name = ""
+    @State private var transport = "http"
+    @State private var address = ""
+    @State private var busy = false
+    @State private var notice: String?
+    @State private var noticeIsError = false
 
     private var selectedDevice: ESP32DeviceNode? {
         app.devices.first { $0.id == selectedID }
     }
 
+    private var summary: String {
+        "\(app.devices.count) registered · \(app.devices.filter(\.online).count) online"
+    }
+
+    private var canSubmit: Bool {
+        app.runtime.isLive
+            && !busy
+            && !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && !address.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     var body: some View {
-        if app.devices.isEmpty {
-            FeatureScaffold(
-                title: "Body",
-                subtitle: "Networked physical devices · april/body",
-                badge: "READ-ONLY"
-            ) {
-                RouteMissingCard(
-                    route: "GET /api/body",
-                    detail: "Runtime.device_status() exists, but no route exposes it. Live mode does not invent device state; this tab stays empty until the route lands."
-                )
-            }
-        } else {
-            SplitScaffold(
-                title: "Body",
-                subtitle: "Networked physical devices · april/body",
-                badge: "READ-ONLY"
-            ) {
-                SourceRail {
-                    Text("\(app.devices.filter(\.online).count) online · \(app.devices.filter { !$0.online }.count) offline")
+        SplitScaffold(
+            title: "Body",
+            subtitle: "Networked physical devices · april/body",
+            badge: "READ / WRITE"
+        ) {
+            SourceRail {
+                Text(summary)
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+
+                ForEach(app.devices) { device in
+                    SourceRow(selected: selectedID == device.id) {
+                        selectedID = device.id
+                    } content: {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(dotColor(device))
+                                .frame(width: 5, height: 5)
+                            Text(device.name)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(device.source == "registry" ? "added" : device.source)
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+
+                if app.devices.isEmpty {
+                    Text("No limbs registered")
                         .font(Typeface.micro)
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-
-                    ForEach(app.devices) { device in
-                        SourceRow(selected: selectedID == device.id) {
-                            selectedID = device.id
-                        } content: {
-                            HStack(spacing: 7) {
-                                Circle()
-                                    .fill(device.online ? Theme.accent : Theme.muted)
-                                    .frame(width: 5, height: 5)
-                                Text(device.name)
-                                    .font(Typeface.meta)
-                                    .foregroundStyle(Theme.bodyText)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("risk \(device.risk)")
-                                    .font(Typeface.micro)
-                                    .foregroundStyle(device.risk == "high" ? Theme.ink : Theme.muted)
-                            }
-                        }
-                    }
-                }
-            } detail: {
-                if let device = selectedDevice {
-                    DeviceCard(device: device)
-                    runtimeEvents
-                    actuation
                 }
             }
-            .onAppear {
-                if selectedDevice == nil { selectedID = app.devices.first?.id }
+        } detail: {
+            registerCard
+
+            if let device = selectedDevice {
+                DeviceCard(device: device)
+                connectionCard(device)
+            } else {
+                EmptyState(
+                    icon: "cpu",
+                    title: app.devices.isEmpty ? "No limbs yet" : "Select a limb",
+                    detail: app.devices.isEmpty
+                        ? "Register the ESP32 above: HTTP needs the station IP the firmware prints, serial needs the USB tty. The agent sees a new limb through body_read on its next call — no restart."
+                        : "Pick a limb in the rail to read its telemetry or remove it."
+                )
+            }
+
+            runtimeEvents
+        }
+        .task { await app.probeAllLimbs() }
+        .onAppear {
+            if selectedDevice == nil { selectedID = app.devices.first?.id }
+        }
+    }
+
+    // MARK: Registration
+
+    private var registerCard: some View {
+        PanelCard(
+            title: "Register a limb",
+            trailing: app.limbsWired ? "persisted" : "not mounted"
+        ) {
+            Text("The id is the slug of the name, so “Bench Lamp” becomes bench-lamp — that is what the agent passes to body_write.")
+                .font(Typeface.ui)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                TextField("Name", text: $name)
+                    .textFieldStyle(.plain)
+                    .fieldStyle()
+                    .frame(maxWidth: 220)
+
+                Picker("Transport", selection: $transport) {
+                    Text("HTTP").tag("http")
+                    Text("Serial").tag("serial")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 140)
+            }
+
+            HStack(spacing: 8) {
+                TextField(
+                    transport == "http" ? "http://192.168.1.42/" : "/dev/cu.usbmodem1101",
+                    text: $address
+                )
+                .textFieldStyle(.plain)
+                .fieldStyle()
+
+                AprilButton(
+                    variant: .primary,
+                    size: .sm,
+                    title: "Add limb",
+                    systemImage: "plus",
+                    isDisabled: !canSubmit
+                ) {
+                    Task { await register() }
+                }
+            }
+
+            if !app.runtime.isLive {
+                Text("Demo mode: start the Python runtime to register a limb.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            } else if let notice {
+                Text(notice)
+                    .font(Typeface.micro)
+                    .foregroundStyle(noticeIsError ? Theme.ink : Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func register() async {
+        busy = true
+        notice = nil
+        defer { busy = false }
+        let wanted = name.trimmingCharacters(in: .whitespaces)
+        if let error = await app.registerLimb(
+            name: wanted,
+            transport: transport,
+            address: address.trimmingCharacters(in: .whitespaces)
+        ) {
+            notice = error
+            noticeIsError = true
+            return
+        }
+        name = ""
+        address = ""
+        noticeIsError = false
+        guard let added = app.devices.first(where: { $0.name == wanted }) else {
+            notice = "Registered \(wanted)."
+            selectedID = app.devices.first?.id
+            return
+        }
+        selectedID = added.id
+        notice = "Registered \(added.name). Probing…"
+        await app.probeLimb(id: added.id)
+        let online = app.devices.first { $0.id == added.id }?.online ?? false
+        notice = online
+            ? "\(added.name) answered."
+            : "\(added.name) saved, but it did not answer — check the address."
+    }
+
+    // MARK: Selected limb
+
+    private func connectionCard(_ device: ESP32DeviceNode) -> some View {
+        PanelCard(
+            title: "Connection",
+            trailing: device.source == "registry" ? "added here" : "from .env"
+        ) {
+            HStack(spacing: 8) {
+                Text(device.checked ? (device.online ? "online" : "unreachable") : "not probed")
+                    .font(Typeface.micro)
+                    .foregroundStyle(device.online ? Theme.accent : Theme.muted)
+                if let error = device.error, !error.isEmpty {
+                    Text(error)
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                }
+                Spacer()
+                AprilButton(
+                    variant: .outline,
+                    size: .sm,
+                    title: "Read now",
+                    systemImage: "arrow.clockwise"
+                ) {
+                    Task { await app.probeLimb(id: device.id) }
+                }
+                if device.removable {
+                    AprilButton(
+                        variant: .outline,
+                        size: .sm,
+                        title: "Remove",
+                        systemImage: "trash"
+                    ) {
+                        Task { await remove(device) }
+                    }
+                }
+            }
+
+            if device.source == "env" {
+                Text("Registered in .env (APRIL_ESP32_DEVICES / APRIL_SERIAL_DEVICES). Edit .env and restart to remove it.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !device.telemetry.isEmpty {
+                Text(device.telemetry)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.bodyText)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .fill(Theme.pill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                    )
+            }
+        }
+    }
+
+    private func remove(_ device: ESP32DeviceNode) async {
+        if let error = await app.removeLimb(id: device.id) {
+            notice = error
+            noticeIsError = true
+            return
+        }
+        if selectedID == device.id { selectedID = app.devices.first?.id }
+        notice = "Removed \(device.name)."
+        noticeIsError = false
+    }
+
+    private func dotColor(_ device: ESP32DeviceNode) -> Color {
+        guard device.checked else { return Theme.muted.opacity(0.4) }
+        return device.online ? Theme.accent : Theme.muted
     }
 
     private var runtimeEvents: some View {
@@ -189,20 +383,6 @@ struct BodyTabView: View {
                     }
                 }
             }
-        }
-    }
-
-    private var actuation: some View {
-        PanelCard(title: "Actuation", trailing: "fail-closed") {
-            VStack(spacing: 0) {
-                ActuationRow(pin: "RELAY 26", action: "Arm relay", risk: "high")
-                Separator()
-                ActuationRow(pin: "SERVO 18", action: "Set angle 12°", risk: "high")
-            }
-            Text("april/body/esp32.py is read-only by design. No GPIO write path exists, so these controls are disabled rather than pretending a gate exists.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -277,34 +457,6 @@ private struct DeviceCard: View {
             }
         }
         .cursorGlow()
-    }
-}
-
-private struct ActuationRow: View {
-    let pin: String
-    let action: String
-    let risk: String
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 20)
-            Text(pin)
-                .font(Typeface.meta)
-                .foregroundStyle(Theme.bodyText)
-                .frame(width: 78, alignment: .leading)
-            Text(action)
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-            Spacer()
-            Badge(text: "risk \(risk)", variant: .primary)
-            Text("disabled")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-        }
-        .frame(minHeight: 38)
     }
 }
 

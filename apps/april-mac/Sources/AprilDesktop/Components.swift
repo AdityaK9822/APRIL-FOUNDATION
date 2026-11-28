@@ -454,82 +454,69 @@ extension View {
 
 // MARK: - Border glow (Composer)
 
-/// A conic highlight that follows the pointer around a rounded border, bright
-/// near the edges (ported from the BorderGlow card). Used on the composer.
+/// A static full-perimeter accent border whose colours rotate around the card.
+/// Shown only for a new, still-empty session; Reduce Motion freezes the sweep
+/// and Reduce Transparency removes the effect.
 struct BorderGlowModifier: ViewModifier {
     var radius: CGFloat = Radius.lg
-    var color: Color = Theme.accent
-    @State private var point: CGPoint?
+    var active: Bool = true
+    @State private var spin = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if !reduceTransparency {
-                    GeometryReader { proxy in
-                        let geometry = Geometry(point: point, size: proxy.size)
-                        ZStack {
-                            ring(angle: geometry.angle, lineWidth: 2)
-                                .blur(radius: 7)
-                                .opacity(geometry.opacity * 0.7)
-                            ring(angle: geometry.angle, lineWidth: 1)
-                                .opacity(geometry.opacity)
-                        }
+                if active && !reduceTransparency {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(Theme.accent.opacity(0.5), lineWidth: 2)
+                        ring(lineWidth: 5)
+                            .blur(radius: 9)
+                            .opacity(0.55)
+                        ring(lineWidth: 2)
                     }
                     .allowsHitTesting(false)
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        spin = true
+                    }
                 }
             }
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location): point = location
-                case .ended: point = nil
-                }
-            }
-            .animation(Motion.fade, value: point == nil)
     }
 
-    private func ring(angle: Double, lineWidth: CGFloat) -> some View {
+    private func ring(lineWidth: CGFloat) -> some View {
         Rectangle()
             .fill(
                 AngularGradient(
                     gradient: Gradient(stops: [
-                        .init(color: color.opacity(0.95), location: 0.0),
-                        .init(color: color.opacity(0.45), location: 0.05),
-                        .init(color: .clear, location: 0.13),
-                        .init(color: .clear, location: 0.87),
-                        .init(color: color.opacity(0.45), location: 0.95),
-                        .init(color: color.opacity(0.95), location: 1.0)
+                        .init(color: Theme.accent.opacity(0.95), location: 0.0),
+                        .init(color: Theme.accent.opacity(0.55), location: 0.06),
+                        .init(color: .clear, location: 0.16),
+                        .init(color: .clear, location: 0.84),
+                        .init(color: Theme.accent.opacity(0.55), location: 0.94),
+                        .init(color: Theme.accent.opacity(0.95), location: 1.0)
                     ]),
                     center: .center
                 )
             )
-            .rotationEffect(.degrees(angle - 90))
+            .rotationEffect(.degrees(spin ? 360 : 0))
+            .animation(
+                spin && !reduceMotion
+                    ? .linear(duration: 8).repeatForever(autoreverses: false)
+                    : nil,
+                value: spin
+            )
             .mask(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(lineWidth: lineWidth)
             )
     }
-
-    private struct Geometry {
-        var angle: Double = 0
-        var opacity: Double = 0
-
-        init(point: CGPoint?, size: CGSize) {
-            guard let point, size.width > 1, size.height > 1 else { return }
-            let dx = Double(point.x - size.width / 2)
-            let dy = Double(point.y - size.height / 2)
-            let edge = max(abs(dx) / Double(size.width / 2), abs(dy) / Double(size.height / 2))
-            opacity = max(0, min(1, (edge - 0.45) / 0.5))
-            var degrees = atan2(dy, dx) * 180 / .pi + 90
-            if degrees < 0 { degrees += 360 }
-            angle = degrees
-        }
-    }
 }
 
 extension View {
-    func borderGlow(radius: CGFloat = Radius.lg) -> some View {
-        modifier(BorderGlowModifier(radius: radius))
+    func borderGlow(radius: CGFloat = Radius.lg, active: Bool = true) -> some View {
+        modifier(BorderGlowModifier(radius: radius, active: active))
     }
 }
 
@@ -1055,5 +1042,44 @@ struct SourceGroupLabel: View {
             .padding(.horizontal, 10)
             .padding(.top, 12)
             .padding(.bottom, 4)
+    }
+}
+
+// MARK: - Workspace chip
+
+/// The attached-workspace chip: choose a folder or remove the attachment.
+struct WorkspaceMenu: View {
+    @Environment(AppState.self) private var app
+    var height: CGFloat = 32
+
+    var body: some View {
+        Menu {
+            Button("Choose Folder…") { app.pickWorkspace() }
+            if !app.workspaceLabel.isEmpty {
+                Button("Remove Workspace", role: .destructive) { app.removeWorkspace() }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "folder")
+                    .font(.system(size: 13))
+                Text(app.workspaceLabel.isEmpty ? "No workspace" : app.workspaceLabel)
+                    .font(Typeface.micro)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8)
+            .frame(height: height)
+            .background(Capsule().fill(Theme.pill))
+            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Workspace")
+        .help(
+            app.workspaceLabel.isEmpty
+                ? "Choose a workspace folder"
+                : "Workspace: \(app.workspaceLabel)"
+        )
     }
 }

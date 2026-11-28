@@ -128,24 +128,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 12)
 
             HStack(spacing: 6) {
-                Button {
-                    app.pickWorkspace()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 13))
-                        Text(app.workspaceLabel)
-                            .font(Typeface.micro)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(Theme.bodyText)
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .background(Capsule().fill(Theme.pill))
-                    .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
-                }
-                .buttonStyle(TactileButtonStyle())
-                .help("Choose the workspace folder used for attachments")
+                WorkspaceMenu(height: 28)
 
                 Spacer(minLength: 0)
 

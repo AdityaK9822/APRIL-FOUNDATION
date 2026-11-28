@@ -106,6 +106,31 @@ private struct SkillDetailEnvelope: Decodable {
     let text: String
 }
 
+// MARK: Body (limb registry)
+
+struct LimbRecord: Decodable, Sendable {
+    let id: String
+    let name: String
+    let kind: String
+    let risk: String
+    let address: String
+    let source: String
+    let removable: Bool
+}
+
+struct BodyEnvelope: Decodable, Sendable {
+    let devices: [LimbRecord]
+    let registry: Bool
+}
+
+struct LimbProbe: Decodable, Sendable {
+    let id: String
+    let ok: Bool
+    let error: String
+    let latency_ms: Int
+    let summary: String
+}
+
 private struct MCPEnvelope: Decodable {
     let servers: [MCPRow]
 }
@@ -500,6 +525,34 @@ final class AprilRuntimeClient {
             return reason
         }
         return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    // MARK: Body
+
+    func fetchLimbs() async throws -> BodyEnvelope {
+        try await get("/api/body")
+    }
+
+    func createLimb(
+        name: String,
+        transport: String,
+        address: String,
+        risk: String = "low"
+    ) async throws -> LimbRecord {
+        try await post(
+            "/api/body",
+            json: ["name": name, "transport": transport, "address": address, "risk": risk]
+        )
+    }
+
+    func deleteLimb(id: String) async throws {
+        _ = try await request(path: "/api/body/\(id)", method: "DELETE", body: nil)
+    }
+
+    func probeLimb(id: String) async throws -> LimbProbe {
+        let (data, response) = try await request(path: "/api/body/\(id)/test", method: "POST", body: nil)
+        try Self.validate(response, data)
+        return try decoder.decode(LimbProbe.self, from: data)
     }
 
     func fetchPatterns() async throws -> [MemoryPattern] {        let envelope: PatternsEnvelope = try await get("/api/patterns?limit=100")

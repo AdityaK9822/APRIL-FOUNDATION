@@ -209,6 +209,13 @@ struct ESP32DeviceNode: Identifiable, Sendable {
     var metrics: [DeviceMetric]
     var sparkline: [Double]
     var framePreview: String?
+    /// `false` until a probe has answered: an unchecked node is not "offline".
+    var checked: Bool = true
+    var telemetry: String = ""
+    var error: String?
+    /// "registry" (added in the app), "env" (deployment config) or "demo".
+    var source: String = "demo"
+    var removable: Bool = false
 }
 
 // MARK: - Learning
@@ -406,7 +413,9 @@ final class AppState {
     // runtime
     var runtime: RuntimeMode = .probing
     var endpoint = "127.0.0.1:8000"
-    var workspaceLabel = "APRIL_AGENT"
+    var workspaceLabel = UserDefaults.standard.string(forKey: "april.workspace") ?? "APRIL_AGENT" {
+        didSet { UserDefaults.standard.set(workspaceLabel, forKey: "april.workspace") }
+    }
     var sessionID = "default"
     var thinkLevel = UserDefaults.standard.string(forKey: "april.thinkLevel") ?? "off" {
         didSet { UserDefaults.standard.set(thinkLevel, forKey: "april.thinkLevel") }
@@ -439,6 +448,8 @@ final class AppState {
 
     // data
     var devices: [ESP32DeviceNode] = []
+    /// True when the runtime mounts the file-backed limb registry (add/remove).
+    var limbsWired = false
     var deviceEvents: [RunEvent] = []
     /// Every runtime event, oldest first; the live-log sidebar renders this.
     var logs: [RunEvent] = []
@@ -559,6 +570,7 @@ final class AppState {
         } catch {
             lastError = "Runtime connected, but a route failed: \(error.localizedDescription)"
         }
+        await refreshLimbs()
     }
 
     private func loadDemo() {
@@ -587,6 +599,123 @@ final class AppState {
         diffs = MockData.diffs
         learnTargets = ["memory", "device"]
         usage = UsageInfo(prompt: 18420, completion: 6210, total: 24630, calls: 14, cost: 0.0)
+    }
+
+    // MARK: Body (limb registry)
+
+    func refreshLimbs() async {
+        guard runtime.isLive else { return }
+        do {
+            let envelope = try await client.fetchLimbs()
+            limbsWired = envelope.registry
+            devices = envelope.devices.map { Self.node($0) }
+        } catch {
+            limbsWired = false
+            lastError = "Could not read the body: \(error.localizedDescription)"
+        }
+    }
+
+    func probeLimb(id: String) async {
+        guard runtime.isLive else { return }
+        do {
+            let probe = try await client.probeLimb(id: id)
+            update(id: id) { node in
+                node.checked = true
+                node.online = probe.ok
+                node.error = probe.ok ? nil : (probe.error.isEmpty ? "unreachable" : probe.error)
+                node.telemetry = Self.prettyJSON(probe.summary)
+                node.metrics = Self.parseMetrics(probe.summary)
+            }
+        } catch {
+            update(id: id) { node in
+                node.checked = true
+                node.online = false
+                node.error = error.localizedDescription
+            }
+        }
+    }
+
+    func probeAllLimbs() async {
+        for node in devices {
+            await probeLimb(id: node.id)
+        }
+    }
+
+    func registerLimb(name: String, transport: String, address: String) async -> String? {
+        guard runtime.isLive else { return "Start the Python runtime to register a limb." }
+        do {
+            _ = try await client.createLimb(name: name, transport: transport, address: address)
+            await refreshLimbs()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func removeLimb(id: String) async -> String? {
+        guard runtime.isLive else { return "Start the Python runtime to remove a limb." }
+        do {
+            try await client.deleteLimb(id: id)
+            await refreshLimbs()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func update(id: String, _ body: (inout ESP32DeviceNode) -> Void) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        body(&devices[index])
+    }
+
+    private static func node(_ record: LimbRecord) -> ESP32DeviceNode {
+        ESP32DeviceNode(
+            id: record.id,
+            name: record.name,
+            kind: record.kind,
+            risk: record.risk,
+            online: false,
+            address: record.address,
+            metrics: [],
+            sparkline: [],
+            framePreview: nil,
+            checked: false,
+            source: record.source,
+            removable: record.removable
+        )
+    }
+
+    private static func parseMetrics(_ summary: String) -> [DeviceMetric] {
+        guard
+            let data = summary.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        var out: [DeviceMetric] = []
+        if let pins = object["pins"] as? [Any] {
+            out.append(DeviceMetric(label: "pins", value: "\(pins.count)", icon: "cpu"))
+        }
+        if let heap = object["heap"] as? Int {
+            out.append(DeviceMetric(label: "heap", value: "\(heap / 1024)k", icon: "memorychip"))
+        }
+        if let rssi = object["rssi"] as? Int {
+            out.append(DeviceMetric(label: "rssi", value: "\(rssi) dBm", icon: "wifi"))
+        } else if let uptime = object["uptime_ms"] as? Int {
+            out.append(DeviceMetric(label: "uptime", value: "\(uptime / 1000)s", icon: "clock"))
+        }
+        return Array(out.prefix(3))
+    }
+
+    private static func prettyJSON(_ summary: String) -> String {
+        guard
+            !summary.isEmpty,
+            let data = summary.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data),
+            let pretty = try? JSONSerialization.data(
+                withJSONObject: object, options: [.prettyPrinted, .sortedKeys]
+            ),
+            let text = String(data: pretty, encoding: .utf8)
+        else { return summary }
+        return text
     }
 
     // MARK: Sessions
@@ -1151,6 +1280,10 @@ final class AppState {
         if panel.runModal() == .OK, let url = panel.url {
             workspaceLabel = url.lastPathComponent
         }
+    }
+
+    func removeWorkspace() {
+        workspaceLabel = ""
     }
 
     func copy(_ text: String) {

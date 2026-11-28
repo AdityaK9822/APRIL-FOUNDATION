@@ -7,13 +7,14 @@ from .base import Device, DeviceSource, Telemetry
 
 class CompositeDevices:
     def __init__(self, sources: list[DeviceSource]):
-        self._sources = list(sources)
+        # Public: the API finds the limb registry through this list.
+        self.sources = list(sources)
 
     def devices(self) -> list[Device]:
-        return [device for source in self._sources for device in source.devices()]
+        return [device for source in self.sources for device in source.devices()]
 
     def _source_for(self, device_id: str) -> DeviceSource | None:
-        for source in self._sources:
+        for source in self.sources:
             if any(device.id == device_id for device in source.devices()):
                 return source
         return None

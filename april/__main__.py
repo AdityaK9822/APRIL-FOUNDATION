@@ -24,8 +24,10 @@ from april.body import (
     ESP32Devices,
     Device,
     FakeDevices,
+    LimbRegistry,
     SerialDevices,
 )
+from april.body import limbs as limb_registry
 from april.config import Settings
 from april.events import EventBus, ErrorEvent, FileSink, LogEvent, Logger
 from april.learning import (
@@ -1193,6 +1195,23 @@ def _check_body() -> None:
     assert not builtin.dispatch("body_write", {"command": {"pin": 2}}).ok
     assert not builtin.dispatch("body_write", {"device_id": "esp"}).ok
     print("ok: body actuation")
+    limb_registry.demo()
+
+    # The registry is a body source: an add is visible to body_read immediately,
+    # with no restart and no second dispatch path (temp file, offline).
+    with tempfile.TemporaryDirectory() as td:
+        reg = LimbRegistry(Path(td) / "limbs.json")
+        body = CompositeDevices([reg])
+        tools = BuiltinSource(workspace=td, devices=body)
+        reg.add(name="Bench Lamp", transport="http", address="http://127.0.0.1:9/")
+        assert "bench-lamp" in tools.dispatch("body_read", {}).content
+        refused = tools.dispatch(
+            "body_write", {"device_id": "bench-lamp", "command": {"pin": 2}}
+        )
+        assert refused is not None and not refused.ok  # nothing listens on :9
+        reg.delete("bench-lamp")
+        assert "bench-lamp" not in tools.dispatch("body_read", {}).content
+    print("ok: limb registration reaches the agent")
 
 
 def _check_runtime() -> None:

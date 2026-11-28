@@ -64,11 +64,11 @@ struct LiveDevicesFloatingWidget: View {
         Card(padding: 16, spacing: 10, glass: true, castsShadow: true) {
             CardHeader(
                 title: "Live devices",
-                trailing: app.devices.isEmpty ? "no body route" : "\(online)/\(app.devices.count) online"
+                trailing: app.devices.isEmpty ? "no limbs" : "\(online)/\(app.devices.count) online"
             )
 
             if app.devices.isEmpty {
-                Text("The window is live, but `GET /api/body` is not implemented, so device state is unknown.")
+                Text("No limbs registered. Add the ESP32 in Body — HTTP with its station IP, or serial with the USB tty.")
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

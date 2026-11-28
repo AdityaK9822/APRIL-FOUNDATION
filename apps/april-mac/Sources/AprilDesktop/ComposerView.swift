@@ -76,7 +76,7 @@ struct ComposerView: View {
                 actionStrip
             }
             .cardSurface(radius: Radius.lg)
-            .borderGlow(radius: Radius.lg)
+            .borderGlow(radius: Radius.lg, active: app.messages.isEmpty)
 
             Text("Local runtime · device actuation is not wired.")
                 .font(Typeface.micro)
@@ -234,20 +234,7 @@ struct ComposerView: View {
             .help("Attach a file, a device, or a workflow")
             .accessibilityLabel("Attach a file, device, or workflow")
 
-            Button { app.pickWorkspace() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 13))
-                    Text(app.workspaceLabel)
-                        .font(Typeface.micro)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 8)
-                .frame(height: 32)
-                .background(Capsule().fill(Theme.pill))
-            }
-            .buttonStyle(TactileButtonStyle())
+            WorkspaceMenu(height: 32)
 
             Spacer(minLength: 4)
 

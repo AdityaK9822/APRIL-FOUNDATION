@@ -4,7 +4,6 @@ import SwiftUI
 struct TopDockBarView: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabNamespace
     @State private var width: CGFloat = 1280
     @State private var hoveringTab: TopDockTab?
     @State private var hoveringRuntime = false
@@ -84,7 +83,7 @@ struct TopDockBarView: View {
     private func tabButton(_ tab: TopDockTab) -> some View {
         let selected = app.tab == tab
         return Button {
-            withAnimation(Motion.enabled(Motion.tab, reduce: reduceMotion)) { app.select(tab) }
+            app.select(tab)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: tab.icon)
@@ -120,7 +119,6 @@ struct TopDockBarView: View {
                             RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                                 .strokeBorder(Theme.glassBorder, lineWidth: 0.75)
                         )
-                        .matchedGeometryEffect(id: "dockTab", in: tabNamespace)
                 } else if hoveringTab == tab {
                     RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                         .fill(Theme.hover.opacity(0.6))
