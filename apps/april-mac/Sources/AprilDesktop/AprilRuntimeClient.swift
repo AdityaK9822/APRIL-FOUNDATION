@@ -101,6 +101,11 @@ private struct SkillRow: Decodable {
     let scope: String?
 }
 
+private struct SkillDetailEnvelope: Decodable {
+    let body: String
+    let text: String
+}
+
 private struct MCPEnvelope: Decodable {
     let servers: [MCPRow]
 }
@@ -165,6 +170,13 @@ struct WorkflowIntakeResult: Sendable {
     var path = ""
 }
 
+struct ReflectionIntakeResult: Sendable {
+    var id: Int
+    var admitted = false
+    var reason = ""
+    var lessons: [String] = []
+}
+
 private struct IntakeEnvelope: Decodable {
     let records: [IntakeRecord]
 }
@@ -174,6 +186,17 @@ private struct WorkflowIntakeRow: Decodable {
     let reason: String?
     let workflow: String?
     let path: String?
+}
+
+private struct ReflectionEnvelope: Decodable {
+    let records: [ReflectionRow]
+}
+
+private struct ReflectionRow: Decodable {
+    let id: Int?
+    let admitted: Bool?
+    let reason: String?
+    let lessons: [String]?
 }
 
 private struct IntakeRecord: Decodable {
@@ -373,6 +396,20 @@ final class AprilRuntimeClient {
         )
     }
 
+    func learnFromReflections(limit: Int) async throws -> [ReflectionIntakeResult] {
+        let envelope: ReflectionEnvelope = try await post(
+            "/api/learning/intake/reflection", json: ["limit": limit]
+        )
+        return envelope.records.map {
+            ReflectionIntakeResult(
+                id: $0.id ?? 0,
+                admitted: $0.admitted ?? false,
+                reason: $0.reason ?? "",
+                lessons: $0.lessons ?? []
+            )
+        }
+    }
+
     func fetchLearningSettings() async throws -> LearningSettings {
         let row: LearningSettingsRow = try await get("/api/settings/learning")
         return LearningSettings(
@@ -419,6 +456,14 @@ final class AprilRuntimeClient {
             SkillItem(name: $0.name, description: $0.description ?? "", scope: $0.scope ?? "")
         }
         return (skills, envelope.root ?? "")
+    }
+
+    func fetchSkillText(name: String) async throws -> String {
+        let safe = name.addingPercentEncoding(
+            withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        ) ?? name
+        let envelope: SkillDetailEnvelope = try await get("/api/skills/\(safe)")
+        return envelope.body.isEmpty ? envelope.text : envelope.body
     }
 
     func fetchMCP() async throws -> [MCPServerItem] {

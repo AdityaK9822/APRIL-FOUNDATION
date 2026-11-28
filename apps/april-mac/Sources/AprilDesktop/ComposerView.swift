@@ -9,6 +9,7 @@ struct ComposerView: View {
     @State private var availableModels: [String] = []
     @State private var pullName = ""
     @State private var modelStatus: String?
+    @State private var loadingModel: String? = nil
 
     private var showSuggestions: Bool {
         app.draft.hasPrefix("/") && !app.draft.contains(" ")
@@ -273,17 +274,35 @@ struct ComposerView: View {
                                 ForEach(availableModels, id: \.self) { m in
                                     Button {
                                         Task {
-                                            _ = try? await app.client.updateLLMSettings(
+                                            loadingModel = m
+                                            modelStatus = "Loading \(m)…"
+                                            if let s = try? await app.client.updateLLMSettings(
                                                 provider: app.llm.provider,
                                                 baseURL: app.llm.baseURL,
                                                 model: m,
                                                 apiKey: ""
-                                            )
-                                            app.llm.model = m
+                                            ) {
+                                                app.llm = s
+                                                modelStatus = "Loaded \(m)"
+                                            } else {
+                                                modelStatus = "Failed to load \(m)"
+                                            }
+                                            loadingModel = nil
                                         }
                                     } label: {
-                                        Text(m).font(Typeface.micro).foregroundStyle(Theme.bodyText)
+                                        HStack {
+                                            if loadingModel == m {
+                                                ProgressView().scaleEffect(0.6)
+                                            }
+                                            Text(m).font(Typeface.micro).foregroundStyle(
+                                                app.llm.model == m ? Theme.accent : Theme.bodyText
+                                            )
+                                            if app.llm.model == m {
+                                                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                                            }
+                                        }
                                     }
+                                    .disabled(loadingModel != nil)
                                     .buttonStyle(.plain)
                                 }
                             }

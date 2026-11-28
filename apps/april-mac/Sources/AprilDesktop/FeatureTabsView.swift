@@ -308,103 +308,162 @@ private struct ActuationRow: View {
 
 struct LearningTabView: View {
     @Environment(AppState.self) private var app
+    @State private var selectedID: UUID?
+    @State private var reflectionNote: String?
+    @State private var reflectionRunning = false
     private let stages = ["Propose", "Validate", "Evaluate", "Commit"]
 
+    private var selectedLesson: LessonItem? {
+        app.lessons.first { $0.id == selectedID }
+    }
+
     var body: some View {
-        FeatureScaffold(
+        SplitScaffold(
             title: "Learning",
             subtitle: "april/learning · propose, validate, evaluate, commit"
         ) {
-            PanelCard(title: "Engine path", trailing: "memory · device") {
-                HStack(spacing: 7) {
-                    ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
-                        HStack(spacing: 7) {
-                            HStack(spacing: 5) {
-                                Text("\(index + 1)")
-                                    .font(Typeface.metaStrong)
-                                    .foregroundStyle(Theme.accent)
-                                Text(stage)
-                                    .font(Typeface.micro)
-                                    .foregroundStyle(Theme.bodyText)
-                            }
-                            .padding(.horizontal, 9)
-                            .frame(height: 24)
-                            .background(Capsule().fill(Theme.pill))
-                            if index < stages.count - 1 {
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Theme.muted)
-                            }
+            SourceRail {
+                SourceGroupLabel(text: "Lessons")
+                ForEach(app.lessons) { lesson in
+                    SourceRow(selected: selectedID == lesson.id) {
+                        selectedID = lesson.id
+                    } content: {
+                        HStack(spacing: 8) {
+                            Text(lesson.cue)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(String(format: "%.2f", lesson.score))
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.accent)
                         }
                     }
-                    Spacer()
                 }
-                Text("The workflow target can run the full probe + blind-selection loop, but that path needs an adapter passed into build(). The API does not wire one, so this screen does not claim probe data.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if app.lessons.isEmpty {
+                    Text("No lessons on disk")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
             }
+        } detail: {
+            if let lesson = selectedLesson {
+                lessonDetail(lesson)
+            } else {
+                EmptyState(
+                    icon: "graduationcap",
+                    title: "No lessons loaded",
+                    detail: "Lessons are appended to runs/lessons.jsonl; reading them needs a GET /api/lessons route."
+                )
+            }
+            enginePath
+            learnTargets
+            reflectionIntake
+        }
+        .onAppear {
+            if selectedLesson == nil { selectedID = app.lessons.first?.id }
+        }
+    }
 
-            HStack(alignment: .top, spacing: 24) {
-                PanelCard(title: "Lessons", trailing: "\(app.lessons.count) on disk") {
-                    if app.lessons.isEmpty {
-                        EmptyState(
-                            icon: "graduationcap",
-                            title: "No lessons loaded",
-                            detail: "Lessons are appended to runs/lessons.jsonl; reading them needs a GET /api/lessons route."
-                        )
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(app.lessons) { lesson in
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack(spacing: 8) {
-                                        Text(lesson.cue)
-                                            .font(Typeface.metaMedium)
-                                            .foregroundStyle(Theme.ink)
-                                        Badge(text: lesson.target, variant: .primary)
-                                        Spacer()
-                                        Text(String(format: "%.2f", lesson.score))
-                                            .font(Typeface.meta)
-                                            .foregroundStyle(Theme.accent)
-                                    }
-                                    Text(lesson.evidence)
-                                        .font(Typeface.micro)
-                                        .foregroundStyle(Theme.muted)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Text(lesson.action)
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.bodyText)
-                                        .lineLimit(2)
-                                        .textSelection(.enabled)
-                                }
-                                .padding(.vertical, 8)
-                                if lesson.id != app.lessons.last?.id {
-                                    Separator(color: Theme.hairline.opacity(0.6))
-                                }
-                            }
+    private var enginePath: some View {
+        PanelCard(title: "Engine path", trailing: "memory · device") {
+            HStack(spacing: 7) {
+                ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
+                    HStack(spacing: 7) {
+                        HStack(spacing: 5) {
+                            Text("\(index + 1)")
+                                .font(Typeface.metaStrong)
+                                .foregroundStyle(Theme.accent)
+                            Text(stage)
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.bodyText)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(Capsule().fill(Theme.pill))
+                        if index < stages.count - 1 {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.muted)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
+                Spacer()
+            }
+            Text("The workflow target can run the full probe + blind-selection loop, but that path needs an adapter passed into build(). The API does not wire one, so this screen does not claim probe data.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-                PanelCard(title: "Learn targets", trailing: "APRIL_LEARN_TARGETS") {
-                    if app.learnTargets.isEmpty {
-                        EmptyState(
-                            icon: "target",
-                            title: "No learn targets",
-                            detail: "Not exposed by /api/status. The runtime reads APRIL_LEARN_TARGETS at startup."
-                        )
-                    } else {
-                        HStack(spacing: 6) {
-                            ForEach(app.learnTargets, id: \.self) { target in
-                                Badge(text: target, variant: .primary)
-                            }
-                        }
+    private func lessonDetail(_ lesson: LessonItem) -> some View {
+        PanelCard(title: lesson.cue, trailing: String(format: "%.2f", lesson.score)) {
+            HStack(spacing: 6) {
+                Badge(text: lesson.target, variant: .primary)
+                Spacer()
+            }
+            Text(lesson.evidence)
+                .font(Typeface.ui)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(lesson.action)
+                .font(Typeface.meta)
+                .foregroundStyle(Theme.bodyText)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+
+    private var learnTargets: some View {
+        PanelCard(title: "Learn targets", trailing: "APRIL_LEARN_TARGETS") {
+            if app.learnTargets.isEmpty {
+                EmptyState(
+                    icon: "target",
+                    title: "No learn targets",
+                    detail: "Not exposed by /api/status. The runtime reads APRIL_LEARN_TARGETS at startup."
+                )
+            } else {
+                HStack(spacing: 6) {
+                    ForEach(app.learnTargets, id: \.self) { target in
+                        Badge(text: target, variant: .primary)
                     }
                 }
-                .frame(width: 260)
             }
         }
+    }
+
+    private var reflectionIntake: some View {
+        PanelCard(title: "Learn from reflections", trailing: "INTAKE") {
+            Text("Thinking traces captured from past turns. The judge admits only traces that show a reusable pattern, then the learn targets run.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                AprilButton(
+                    variant: .outline,
+                    size: .sm,
+                    title: reflectionRunning ? "Judging…" : "Send reflections",
+                    isDisabled: reflectionRunning
+                ) {
+                    Task { await sendReflections() }
+                }
+                if let reflectionNote {
+                    Text(reflectionNote)
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(2)
+                }
+            }
+        }
+    }
+
+    private func sendReflections() async {
+        reflectionRunning = true
+        defer { reflectionRunning = false }
+        reflectionNote = await app.learnFromReflections()
     }
 }
 
@@ -416,122 +475,159 @@ struct WorkflowsTabView: View {
     @State private var titleInput = ""
     @State private var submitting = false
     @State private var note: String?
-    private let grid = [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)]
+    @State private var selectedID: UUID?
+
+    private var selectedWorkflow: AIWorkflow? {
+        app.workflows.first { $0.id == selectedID }
+    }
 
     var body: some View {
-        FeatureScaffold(
+        SplitScaffold(
             title: "Workflows",
             subtitle: "Pipelines, subagents, and routines",
             badge: "PREVIEW"
         ) {
-            PanelCard(title: "Learn from data", trailing: "INTAKE") {
-                Text("Paste data in any format. The model authors a workflow from it, the engine refines it, and the lesson goes to the library. Cards below are fixtures; nothing executes yet.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                TextField("Workflow title (optional)", text: $titleInput)
-                    .textFieldStyle(.plain)
-                    .font(Typeface.ui)
-                    .foregroundStyle(Theme.ink)
-                    .accessibilityLabel("Workflow title")
-                    .fieldStyle()
-
-                TextEditor(text: $dataInput)
-                    .font(Typeface.mono)
-                    .foregroundStyle(Theme.ink)
-                    .frame(minHeight: 110)
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .fill(Theme.pill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .strokeBorder(Theme.hairline, lineWidth: 0.75)
-                    )
-                    .accessibilityLabel("Data to learn from")
-
-                HStack(spacing: 10) {
-                    AprilButton(
-                        variant: .primary,
-                        size: .sm,
-                        title: submitting ? "Authoring…" : "Send to learning",
-                        isDisabled: submitting
-                            || dataInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ) {
-                        Task { await submit() }
-                    }
-                    if let note {
-                        Text(note)
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(2)
-                    }
-                }
-            }
-
-            if app.workflows.isEmpty {
-                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
-            } else {
-                LazyVGrid(columns: grid, alignment: .leading, spacing: 24) {
-                    ForEach(app.workflows) { workflow in
-                        PanelCard(title: workflow.name, trailing: workflow.mode) {
-                            Text(workflow.summary)
+            SourceRail {
+                SourceGroupLabel(text: "Pipelines")
+                ForEach(app.workflows) { workflow in
+                    SourceRow(selected: selectedID == workflow.id) {
+                        selectedID = workflow.id
+                    } content: {
+                        HStack(spacing: 8) {
+                            Text(workflow.name)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(workflow.mode)
                                 .font(Typeface.micro)
                                 .foregroundStyle(Theme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
-                                    HStack(alignment: .top, spacing: 10) {
-                                        VStack(spacing: 0) {
-                                            ZStack {
-                                                Circle()
-                                                    .fill(Theme.pill)
-                                                    .frame(width: 24, height: 24)
-                                                Image(systemName: step.icon)
-                                                    .font(.system(size: 13, weight: .medium))
-                                                    .foregroundStyle(Theme.accent)
-                                            }
-                                            if index < workflow.steps.count - 1 {
-                                                Rectangle()
-                                                    .fill(Theme.hairline)
-                                                    .frame(width: 1)
-                                                    .frame(minHeight: 18)
-                                            }
-                                        }
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(step.title)
-                                                    .font(Typeface.uiMedium)
-                                                    .foregroundStyle(Theme.ink)
-                                                Badge(text: step.kind, variant: .muted)
-                                            }
-                                            Text(step.detail)
-                                                .font(Typeface.meta)
-                                                .foregroundStyle(Theme.muted)
-                                        }
-                                        Spacer()
-                                    }
-                                    .padding(.vertical, 4)
-                                }
-                            }
-
-                            HStack {
-                                Button("Use in prompt") { app.attachWorkflow(workflow) }
-                                    .font(Typeface.micro)
-                                    .foregroundStyle(Theme.accent)
-                                    .buttonStyle(.plain)
-                                    .focusRing()
-                                Spacer()
-                                Text("no runner")
-                                    .font(Typeface.micro)
-                                    .foregroundStyle(Theme.muted)
-                            }
                         }
                     }
                 }
+                if app.workflows.isEmpty {
+                    Text("No pipelines loaded")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
+            }
+        } detail: {
+            learnFromData
+            if let workflow = selectedWorkflow {
+                workflowDetail(workflow)
+            } else {
+                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
+            }
+        }
+        .onAppear {
+            if selectedWorkflow == nil { selectedID = app.workflows.first?.id }
+        }
+    }
+
+    private var learnFromData: some View {
+        PanelCard(title: "Learn from data", trailing: "INTAKE") {
+            Text("Paste data in any format. The model authors a workflow from it, the engine refines it, and the lesson goes to the library. The pipelines in the rail are fixtures; nothing executes yet.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField("Workflow title (optional)", text: $titleInput)
+                .textFieldStyle(.plain)
+                .font(Typeface.ui)
+                .foregroundStyle(Theme.ink)
+                .accessibilityLabel("Workflow title")
+                .fieldStyle()
+
+            TextEditor(text: $dataInput)
+                .font(Typeface.mono)
+                .foregroundStyle(Theme.ink)
+                .frame(minHeight: 110)
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(Theme.pill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                )
+                .accessibilityLabel("Data to learn from")
+
+            HStack(spacing: 10) {
+                AprilButton(
+                    variant: .primary,
+                    size: .sm,
+                    title: submitting ? "Authoring…" : "Send to learning",
+                    isDisabled: submitting
+                        || dataInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
+                    Task { await submit() }
+                }
+                if let note {
+                    Text(note)
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(2)
+                }
+            }
+        }
+    }
+
+    private func workflowDetail(_ workflow: AIWorkflow) -> some View {
+        PanelCard(title: workflow.name, trailing: workflow.mode) {
+            Text(workflow.summary)
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Circle()
+                                    .fill(Theme.pill)
+                                    .frame(width: 24, height: 24)
+                                Image(systemName: step.icon)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            if index < workflow.steps.count - 1 {
+                                Rectangle()
+                                    .fill(Theme.hairline)
+                                    .frame(width: 1)
+                                    .frame(minHeight: 18)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(step.title)
+                                    .font(Typeface.uiMedium)
+                                    .foregroundStyle(Theme.ink)
+                                Badge(text: step.kind, variant: .muted)
+                            }
+                            Text(step.detail)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            HStack {
+                Button("Use in prompt") { app.attachWorkflow(workflow) }
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .focusRing()
+                Spacer()
+                Text("no runner")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
             }
         }
     }
@@ -555,165 +651,249 @@ struct ToolsTabView: View {
     @State private var testResult: [String: String] = [:]
     @State private var skillsExpanded = false
     @State private var skillsBrowseOpen = false
+    @State private var skillText: String?
+    @State private var selection: ToolsSelection?
+
+    private enum ToolsSelection: Hashable {
+        case tool(String)
+        case skill(String)
+        case server(String)
+    }
 
     var body: some View {
-        FeatureScaffold(
+        SplitScaffold(
             title: "Tools & MCP",
             subtitle: "Registry, skills, plugins, hooks · april/tools"
         ) {
-            PanelCard(title: "Builtin tools", trailing: "\(app.tools.count)") {
-                VStack(spacing: 0) {
-                    ForEach(app.tools) { tool in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(tool.name)
-                                .font(Typeface.metaMedium)
-                                .foregroundStyle(Theme.bodyText)
-                                .frame(width: 172, alignment: .leading)
-                            Text(tool.description)
-                                .font(Typeface.micro)
+            sidebar
+        } detail: {
+            detail
+        }
+        .sheet(isPresented: $skillsBrowseOpen) {
+            SkillsBrowseSheet().environment(app)
+        }
+        .onAppear(perform: selectDefault)
+        .task(id: selection) {
+            guard app.runtime.isLive, case .skill(let name) = selection else {
+                skillText = nil
+                return
+            }
+            skillText = nil
+            skillText = try? await app.client.fetchSkillText(name: name)
+        }
+    }
+
+    private var sidebar: some View {
+        SourceRail {
+            if !app.tools.isEmpty {
+                SourceGroupLabel(text: "Builtin tools")
+                ForEach(app.tools) { tool in
+                    SourceRow(selected: selection == .tool(tool.name)) {
+                        selection = .tool(tool.name)
+                    } content: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "wrench")
+                                .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
-                                .lineLimit(2)
+                                .frame(width: 14)
+                            Text(tool.name)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
                             Spacer()
                         }
-                        .padding(.vertical, 5)
                     }
                 }
             }
 
-            HStack(alignment: .top, spacing: 24) {
-                PanelCard(title: "Skills", trailing: "\(app.skills.count) loaded") {
-                    HStack {
-                        Button("Browse") { skillsBrowseOpen = true }
+            HStack(spacing: 6) {
+                SourceGroupLabel(text: "Skills")
+                Spacer()
+                Button("Browse") { skillsBrowseOpen = true }
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .focusRing()
+                    .padding(.trailing, 10)
+                    .padding(.top, 12)
+            }
+
+            ForEach(skillsExpanded ? app.skills : Array(app.skills.prefix(5))) { skill in
+                SourceRow(selected: selection == .skill(skill.name)) {
+                    selection = .skill(skill.name)
+                } content: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "book.closed")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 14)
+                        Text(skill.name)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                }
+            }
+            if app.skills.isEmpty {
+                Text("No skills discovered")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            } else if app.skills.count > 5 {
+                Button(skillsExpanded ? "Show less" : "Show all (\(app.skills.count))") {
+                    withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) {
+                        skillsExpanded.toggle()
+                    }
+                }
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.accent)
+                .buttonStyle(.plain)
+                .focusRing()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+
+            HStack(spacing: 6) {
+                SourceGroupLabel(text: "MCP servers")
+                Spacer()
+                if app.runtime.isLive {
+                    Button("Add") { app.mcpAddOpen = true }
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                        .focusRing()
+                        .padding(.trailing, 10)
+                        .padding(.top, 12)
+                }
+            }
+
+            ForEach(app.mcpServers) { server in
+                SourceRow(selected: selection == .server(server.id)) {
+                    selection = .server(server.id)
+                } content: {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(server.enabled ? Theme.accent : Theme.muted)
+                            .frame(width: 5, height: 5)
+                        Text(server.name)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                        if !server.enabled {
+                            Text("disabled")
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+            }
+            if app.mcpServers.isEmpty {
+                Text("No servers registered")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch selection {
+        case .tool(let name):
+            if let tool = app.tools.first(where: { $0.name == name }) {
+                detailHeader(tool.name, eyebrow: "Builtin tool")
+                Text(tool.description)
+                    .font(Typeface.ui)
+                    .foregroundStyle(Theme.bodyText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 820, alignment: .leading)
+            }
+        case .skill(let name):
+            if let skill = app.skills.first(where: { $0.name == name }) {
+                detailHeader(skill.name, eyebrow: "Skill · \(skill.scope)")
+                if let skillText {
+                    MarkdownView(text: skillText)
+                } else {
+                    Text(skill.description)
+                        .font(Typeface.ui)
+                        .foregroundStyle(Theme.bodyText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 820, alignment: .leading)
+                }
+                Text("Loaded through load_skill when a request matches. Only the skills in the rail are discovered in this workspace.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .server(let id):
+            if let server = app.mcpServers.first(where: { $0.id == id }) {
+                detailHeader(server.name, eyebrow: "MCP server")
+                HStack(spacing: 6) {
+                    Badge(text: server.transport, variant: .muted)
+                    Badge(text: server.enabled ? "enabled" : "disabled", variant: server.enabled ? .primary : .muted)
+                }
+                Text(server.command.isEmpty ? server.url : server.command)
+                    .font(Typeface.mono)
+                    .foregroundStyle(Theme.bodyText)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+
+                if app.runtime.isLive {
+                    HStack(spacing: 12) {
+                        Button("Test") { test(server) }
                             .font(Typeface.micro)
                             .foregroundStyle(Theme.accent)
                             .buttonStyle(.plain)
                             .focusRing()
-                        Spacer()
-                    }
-                    if app.skills.isEmpty {
-                        EmptyState(icon: "book.closed", title: "No skills discovered")
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(skillsExpanded ? app.skills : Array(app.skills.prefix(5))) { skill in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "book.closed")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(Theme.accent)
-                                        .frame(width: 16)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(skill.name)
-                                                .font(Typeface.uiMedium)
-                                                .foregroundStyle(Theme.ink)
-                                            Badge(text: skill.scope, variant: .muted)
-                                        }
-                                        Text(skill.description)
-                                            .font(Typeface.micro)
-                                            .foregroundStyle(Theme.muted)
-                                            .lineLimit(2)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.vertical, 6)
-                            }
-                            if app.skills.count > 5 {
-                                Button(skillsExpanded ? "Show less" : "Show all (\(app.skills.count))") {
-                                    withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) {
-                                        skillsExpanded.toggle()
-                                    }
-                                }
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.accent)
-                                .buttonStyle(.plain)
-                                .focusRing()
-                                .padding(.top, 4)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .sheet(isPresented: $skillsBrowseOpen) {
-                    SkillsBrowseSheet().environment(app)
-                }
-
-                PanelCard(title: "MCP servers", trailing: app.runtime.isLive ? "file-backed registry" : "demo records") {
-                    HStack {
-                        if app.runtime.isLive {
-                            Button("Add server") { app.mcpAddOpen = true }
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.accent)
-                                .buttonStyle(.plain)
-                                .focusRing()
-                        }
-                        Spacer()
-                        Text("CRUD does not spawn a server")
+                        Button("Delete") { delete(server) }
                             .font(Typeface.micro)
                             .foregroundStyle(Theme.muted)
+                            .buttonStyle(.plain)
+                            .focusRing()
                     }
-
-                    if app.mcpServers.isEmpty {
-                        EmptyState(icon: "server.rack", title: "No servers registered")
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(app.mcpServers) { server in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 7) {
-                                        Circle()
-                                            .fill(server.enabled ? Theme.accent : Theme.muted)
-                                            .frame(width: 5, height: 5)
-                                        Text(server.name)
-                                            .font(Typeface.metaMedium)
-                                            .foregroundStyle(Theme.ink)
-                                        Badge(text: server.transport, variant: .muted)
-                                        if !server.enabled {
-                                            Badge(text: "disabled", variant: .muted)
-                                        }
-                                        Spacer()
-                                        if app.runtime.isLive {
-                                            Button("Test") { test(server) }
-                                                .font(Typeface.micro)
-                                                .foregroundStyle(Theme.accent)
-                                                .buttonStyle(.plain)
-                                                .focusRing()
-                                            Button("Delete") { delete(server) }
-                                                .font(Typeface.micro)
-                                                .foregroundStyle(Theme.muted)
-                                                .buttonStyle(.plain)
-                                                .focusRing()
-                                        } else {
-                                            Text("\(server.tools) tools")
-                                                .font(Typeface.meta)
-                                                .foregroundStyle(Theme.muted)
-                                        }
-                                    }
-                                    Text(server.command.isEmpty ? server.url : server.command)
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.muted)
-                                        .lineLimit(1)
-                                    if let result = testResult[server.id] {
-                                        Text(result)
-                                            .font(Typeface.meta)
-                                            .foregroundStyle(Theme.bodyText)
-                                            .lineLimit(3)
-                                    }
-                                }
-                                .padding(.vertical, 7)
-                                if server.id != app.mcpServers.last?.id {
-                                    Separator(color: Theme.hairline.opacity(0.6))
-                                }
-                            }
-                        }
+                    if let result = testResult[server.id] {
+                        Text(result)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .frame(width: 360)
-            }
 
-            Callout(
-                icon: "lock.shield",
-                title: "Workspace hooks",
-                code: "load-time trust",
-                detail: "APRIL_TRUST_WORKSPACE_HOOKS=0 · workspace hooks are untrusted unless the env var is 1 when the hook set loads. There is no runtime toggle; changing trust requires a restart."
+                Text("The registry is file-backed. Testing or deleting does not spawn or connect a server.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case nil:
+            EmptyState(
+                icon: "wrench.and.screwdriver",
+                title: "Select a tool, skill, or server",
+                detail: nil
             )
+        }
+    }
+
+    private func detailHeader(_ title: String, eyebrow: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MicroLabel(text: eyebrow)
+            Text(title)
+                .font(Typeface.assistantHeading)
+                .foregroundStyle(Theme.ink)
+        }
+    }
+
+    private func selectDefault() {
+        guard selection == nil else { return }
+        if let tool = app.tools.first {
+            selection = .tool(tool.name)
+        } else if let skill = app.skills.first {
+            selection = .skill(skill.name)
+        } else if let server = app.mcpServers.first {
+            selection = .server(server.id)
         }
     }
 
@@ -733,6 +913,8 @@ struct ToolsTabView: View {
                 try await app.client.deleteMCP(id: server.id)
                 app.mcpServers = try await app.client.fetchMCP()
                 testResult[server.id] = nil
+                selection = nil
+                selectDefault()
             } catch {
                 testResult[server.id] = error.localizedDescription
             }
@@ -746,6 +928,12 @@ struct MemoryTabView: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
+    @State private var selection: MemorySelection? = .profile
+
+    private enum MemorySelection: Hashable {
+        case profile
+        case pattern(Int)
+    }
 
     private let traits: [(String, WritableKeyPath<OceanVector, Int>)] = [
         ("Openness", \.openness),
@@ -764,125 +952,169 @@ struct MemoryTabView: View {
     }
 
     var body: some View {
-        FeatureScaffold(
+        SplitScaffold(
             title: "Memory & Persona",
             subtitle: "april/memory · april/persona · profiles"
         ) {
-            HStack(alignment: .top, spacing: 24) {
-                PanelCard(title: "OCEAN kernel", trailing: "local preview") {
-                    HStack(spacing: 8) {
-                        Menu {
-                            ForEach(app.profiles) { profile in
-                                Button(profile.name) { app.ocean = profile.ocean }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("Profile: \(app.profiles.first(where: { $0.ocean == app.ocean })?.name ?? "Custom")")
-                                    .font(Typeface.micro)
-                                    .foregroundStyle(Theme.bodyText)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(Theme.muted)
-                            }
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .background(Capsule().fill(Theme.pill))
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        Spacer()
-                        Text("temperature \(String(format: "%.2f", app.ocean.temperature))")
-                            .font(Typeface.meta)
+            SourceRail {
+                SourceRow(selected: selection == .profile) {
+                    selection = .profile
+                } content: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "person.crop.circle")
+                            .font(.system(size: 12))
                             .foregroundStyle(Theme.accent)
-                    }
-
-                    ChartContainer(
-                        title: "Profile",
-                        description: "0–100 per trait",
-                        height: 96
-                    ) {
-                        BarChart(data: traits.map { trait in
-                            ChartDatum(label: trait.0, value: Double(app.ocean[keyPath: trait.1]))
-                        })
-                    }
-
-                    Text("Choosing a profile changes this preview only. Writing a profile changes sampling temperature and guardrails, so it needs a validated write route before it can persist.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(width: 340)
-
-                PanelCard(title: "Experience patterns", trailing: "\(app.patterns.count)") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.muted)
-                        TextField("Filter patterns", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(Typeface.micro)
-                            .accessibilityLabel("Filter patterns")
+                            .frame(width: 14)
+                        Text("Persona profile")
+                            .font(Typeface.meta)
                             .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
                     }
-                    .fieldStyle()
+                }
 
-                    if filteredPatterns.isEmpty {
-                        EmptyState(
-                            icon: "sparkle.magnifyingglass",
-                            title: app.patterns.isEmpty ? "No patterns recorded" : "No match",
-                            detail: app.patterns.isEmpty
-                                ? "Runtime never writes patterns; analyze_from_event_memory() is called outside a chat turn."
-                                : nil
-                        )
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(filteredPatterns) { pattern in
-                                HStack(alignment: .top, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(pattern.pattern)
-                                            .font(Typeface.meta)
-                                            .foregroundStyle(Theme.bodyText)
-                                        Text(pattern.tools.joined(separator: " → "))
-                                            .font(Typeface.meta)
-                                            .foregroundStyle(Theme.muted)
-                                    }
-                                    Spacer()
-                                    Text("×\(pattern.occurrences)")
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.muted)
-                                    Badge(text: pattern.status, variant: statusVariant(pattern.status))
-                                    if app.runtime.isLive {
-                                        Menu {
-                                            Button("Approve") { set(pattern, "approved") }
-                                            Button("Reject") { set(pattern, "rejected") }
-                                            Button("Candidate") { set(pattern, "candidate") }
-                                        } label: {
-                                            Image(systemName: "ellipsis")
-                                                .font(.system(size: 14))
-                                                .foregroundStyle(Theme.muted)
-                                                .frame(width: 24, height: 24)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .menuStyle(.borderlessButton)
-                                        .fixedSize()
-                                        .accessibilityLabel("Pattern actions")
-                                    }
-                                }
-                                .padding(.vertical, 7)
-                                .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: pattern.status)
-                                if pattern.id != filteredPatterns.last?.id {
-                                    Separator(color: Theme.hairline.opacity(0.6))
-                                }
-                            }
+                SourceGroupLabel(text: "Patterns")
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                    TextField("Filter patterns", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.bodyText)
+                        .accessibilityLabel("Filter patterns")
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .fieldStyle()
+                .padding(.bottom, 4)
+
+                ForEach(filteredPatterns) { pattern in
+                    SourceRow(selected: selection == .pattern(pattern.id)) {
+                        selection = .pattern(pattern.id)
+                    } content: {
+                        HStack(spacing: 7) {
+                            Text(pattern.pattern)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Theme.bodyText)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("×\(pattern.occurrences)")
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
                         }
                     }
-                    Text("Fact-level memory has no read route yet; only aggregate patterns are exposed.")
+                }
+                if filteredPatterns.isEmpty {
+                    Text(app.patterns.isEmpty ? "No patterns recorded" : "No match")
                         .font(Typeface.micro)
                         .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
                 }
-                .frame(maxWidth: .infinity)
+            }
+        } detail: {
+            switch selection {
+            case .profile, nil:
+                oceanKernel
+            case .pattern(let id):
+                if let pattern = app.patterns.first(where: { $0.id == id }) {
+                    patternDetail(pattern)
+                } else {
+                    oceanKernel
+                }
             }
         }
+        .onAppear {
+            if case .pattern(let id) = selection,
+               !app.patterns.contains(where: { $0.id == id }) {
+                selection = .profile
+            }
+        }
+    }
+
+    private var oceanKernel: some View {
+        PanelCard(title: "OCEAN kernel", trailing: "local preview") {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(app.profiles) { profile in
+                        Button(profile.name) { app.ocean = profile.ocean }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Profile: \(app.profiles.first(where: { $0.ocean == app.ocean })?.name ?? "Custom")")
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.bodyText)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Theme.pill))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                Spacer()
+                Text("temperature \(String(format: "%.2f", app.ocean.temperature))")
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.accent)
+            }
+
+            ChartContainer(
+                title: "Profile",
+                description: "0–100 per trait",
+                height: 128
+            ) {
+                BarChart(data: traits.map { trait in
+                    ChartDatum(label: trait.0, value: Double(app.ocean[keyPath: trait.1]))
+                })
+            }
+
+            Text("Choosing a profile changes this preview only. Writing a profile changes sampling temperature and guardrails, so it needs a validated write route before it can persist.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func patternDetail(_ pattern: MemoryPattern) -> some View {
+        PanelCard(title: pattern.pattern, trailing: "×\(pattern.occurrences)") {
+            HStack(spacing: 6) {
+                Badge(text: pattern.status, variant: statusVariant(pattern.status))
+                Spacer()
+            }
+            Text(pattern.tools.joined(separator: " → "))
+                .font(Typeface.meta)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if app.runtime.isLive {
+                HStack(spacing: 12) {
+                    Button("Approve") { set(pattern, "approved") }
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                        .focusRing()
+                    Button("Reject") { set(pattern, "rejected") }
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .buttonStyle(.plain)
+                        .focusRing()
+                    Button("Candidate") { set(pattern, "candidate") }
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        .buttonStyle(.plain)
+                        .focusRing()
+                }
+            }
+
+            Text("Fact-level memory has no read route yet; only aggregate patterns are exposed.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: pattern.status)
     }
 
     private func statusVariant(_ status: String) -> BadgeVariant {
@@ -926,43 +1158,34 @@ struct CodeTabView: View {
                 )
             }
         } else {
-            FeatureScaffold(
+            SplitScaffold(
                 title: "Code",
                 subtitle: "Workspace explorer · read-only fixtures"
             ) {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(app.files) { file in
-                            FileNodeView(file: file, selected: $selectedPath)
-                        }
-                        Spacer(minLength: 0)
+                SourceRail {
+                    ForEach(app.files) { file in
+                        FileNodeView(file: file, selected: $selectedPath)
                     }
-                    .padding(8)
-                    .frame(width: 240, alignment: .topLeading)
-                    .cardSurface()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(selectedPath)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            if selectedDiff != nil {
-                                Tabs(selection: $mode, options: [(.diff, "Diff"), (.source, "Source")])
-                            }
-                        }
-
-                        if mode == .diff, let diff = selectedDiff {
-                            diffView(diff)
-                        } else {
-                            sourceView
-                        }
-
-                        commentsCard
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } detail: {
+                HStack {
+                    Text(selectedPath)
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(1)
+                    Spacer()
+                    if selectedDiff != nil {
+                        Tabs(selection: $mode, options: [(.diff, "Diff"), (.source, "Source")])
+                    }
+                }
+
+                if mode == .diff, let diff = selectedDiff {
+                    diffView(diff)
+                } else {
+                    sourceView
+                }
+
+                commentsCard
             }
         }
     }

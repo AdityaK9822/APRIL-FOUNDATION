@@ -119,6 +119,7 @@ missing` badge, because the API exposes no persona route.
 | `GET /api/tokens` | usage in the inspector |
 | `GET /api/tools` | builtin tool names + descriptions |
 | `GET /api/skills` | skills and workspace root |
+| `GET /api/skills/{name}` | full SKILL.md body + raw text for the detail pane |
 | `GET /api/mcp/servers` | registry list |
 | `POST/PATCH/DELETE /api/mcp/servers/{id}` | registry CRUD |
 | `POST /api/mcp/servers/{id}/test` | record/probe validation |
@@ -191,7 +192,8 @@ write path, so the Body tab renders locked, disabled controls.
 silently; the menu item still opens Quick Entry.
 
 The sidebar starts hidden on every launch; `⌘\` or the dock's layout button
-reveals it.
+slides it in over the workspace. It is a vibrancy panel, so content stays
+visible through it; the workspace does not reflow.
 
 ### Settings sheet
 
@@ -278,9 +280,10 @@ Pin/Unpin, Rename…, Archive/Unarchive, Delete… (confirmed), and Copy session
 ### Live Devices
 
 Collapsed pill → hover expands a telemetry peek → click opens Body. The pill is
-anchored top-right over the canvas and does not reserve layout space, so the
-expanded card overlays content by design. In live mode with no body route it
-says `Live Devices · —` and the peek explains the missing route.
+anchored top-right and never moves; the peek drops below it (opacity +
+scale 0.98 from the top-trailing corner, 0.26s spring). It does not reserve
+layout space, so the card overlays content by design. In live mode with no body
+route it says `Live Devices · —` and the peek explains the missing route.
 
 ### Omitted from v1
 
@@ -403,9 +406,11 @@ first two; there is no second or third hue.
   tab group, the ⌘K palette, the floating live-devices widget, and the
   quick-entry panel with an `NSVisualEffectView` (`.popover` or `.hudWindow`);
   sheet windows use `GlassWindowBackground` (`.behindWindow`) plus
-  `.presentationBackground(.clear)`. Tint, active lift, border, and specular
-  stroke are `Theme.glass*` tokens. Reduce Transparency replaces the material
-  with an opaque card.
+  `.presentationBackground(.clear)`. Both sidebars use the `.sidebar` material
+  and slide over the workspace, so the canvas shows through blurred. Tint,
+  active lift, one 0.6pt border, a top-only specular stroke, and a soft shadow
+  are `Theme.glass*` tokens. Reduce Transparency replaces the material with an
+  opaque card.
 
 ### Type scale
 

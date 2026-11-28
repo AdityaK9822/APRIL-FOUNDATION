@@ -42,6 +42,8 @@ class ChatReply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Any = None
     finish_reason: str | None = None
+    # The model's own thinking, when the provider exposes it (reflection learning).
+    reasoning: str = ""
 
 
 @dataclass
@@ -50,6 +52,7 @@ class Delta:
     tool_calls: list[ToolCallDelta] = field(default_factory=list)
     usage: Any = None
     finish_reason: str | None = None
+    reasoning: str | None = None
 
 
 @runtime_checkable

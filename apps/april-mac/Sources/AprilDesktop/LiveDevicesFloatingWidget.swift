@@ -5,7 +5,6 @@ import SwiftUI
 struct LiveDevicesFloatingWidget: View {
     @Environment(AppState.self) private var app
     @State private var expanded = false
-    @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var collapseTask: Task<Void, Never>?
 
@@ -15,15 +14,14 @@ struct LiveDevicesFloatingWidget: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
+            collapsedPill
             if expanded {
                 expandedCard
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topTrailing)))
             }
-            collapsedPill
         }
         .animation(Motion.enabled(Motion.overlay, reduce: reduceMotion), value: expanded)
         .onHover { inside in
-            hovering = inside
             collapseTask?.cancel()
             if inside {
                 expanded = true

@@ -566,6 +566,8 @@ struct Sidebar<Header: View, Content: View, Footer: View>: View {
     @ViewBuilder var content: () -> Content
     @ViewBuilder var footer: () -> Footer
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
         VStack(spacing: 0) {
             header()
@@ -574,10 +576,29 @@ struct Sidebar<Header: View, Content: View, Footer: View>: View {
             footer()
         }
         .frame(width: width)
-        .background(Theme.sidebar)
+        .background {
+            ZStack {
+                if reduceTransparency {
+                    Theme.sidebar
+                } else {
+                    VisualEffectView(material: .sidebar, blendingMode: .withinWindow)
+                    Theme.sidebarGlass
+                    LinearGradient(
+                        colors: [Theme.glassHighlight.opacity(0.08), .clear],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                }
+            }
+        }
         .overlay(alignment: edge == .leading ? .trailing : .leading) {
             Separator(axis: .vertical)
         }
+        .shadow(
+            color: Theme.glassShadow.opacity(0.9),
+            radius: 24,
+            x: edge == .leading ? 10 : -10
+        )
     }
 }
 

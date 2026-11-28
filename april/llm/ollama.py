@@ -90,6 +90,7 @@ class OllamaModel:
         completion = int(data.get("eval_count") or 0)
         return ChatReply(
             text=message.get("content") or "",
+            reasoning=str(message.get("thinking") or ""),
             tool_calls=[
                 ToolCall(
                     id=call.get("id") or f"call_{index}",
@@ -126,6 +127,6 @@ class OllamaModel:
         line-by-line reader if a front door starts streaming Ollama directly.
         """
         reply = await asyncio.to_thread(self.complete, req)
-        if reply.text:
-            yield Delta(text=reply.text)
+        if reply.text or reply.reasoning:
+            yield Delta(text=reply.text or None, reasoning=reply.reasoning or None)
         yield Delta(usage=reply.usage, finish_reason=reply.finish_reason or "stop")

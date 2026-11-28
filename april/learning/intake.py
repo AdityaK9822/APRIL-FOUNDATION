@@ -47,6 +47,24 @@ _MISSION_DATA = (
     '"tags": ["..."]}'
 )
 
+# Channel 3 asks about thinking itself: the trace must carry a reusable
+# pattern of reasoning, not a restatement of the task.
+_MISSION_REFLECTION = (
+    "You are the intake gate for APRIL's learning engine. You receive a "
+    "model's reasoning trace from a past turn.\n"
+    "Admit it when the trace shows a reusable thinking pattern: effective "
+    "tool ordering, a dead end avoided, an efficient verification, or a "
+    "decision rule worth repeating. Reject noise, restatements of the task, "
+    "and traces whose lesson would be trivial.\n"
+    'Answer with JSON only: {"admitted": true|false, "reason": "...", '
+    '"tags": ["..."]}'
+)
+
+_MISSIONS = {
+    "session": _MISSION,
+    "data": _MISSION_DATA,
+    "reflection": _MISSION_REFLECTION,
+}
 _JSON = re.compile(r"\{.*\}", re.S)
 
 
@@ -124,7 +142,7 @@ class ModelIntakeJudge:
         if refused is not None:
             refused.session_id = session_id
             return refused
-        mission = _MISSION_DATA if kind == "data" else _MISSION
+        mission = _MISSIONS.get(kind, _MISSION)
         reply: ChatReply = self.model.complete(
             ChatRequest(
                 model=self.model_name,

@@ -472,13 +472,38 @@ the workflow document and its lesson land on disk.
   `workflow: data/workflow-…` landed. Offline pin: `ok: data → workflow
   intake` (35 checks, 13 pytest).
 
-### Phase D — Channel 3: reflection learning (PLANNED)
+### Phase D — Channel 3: reflection learning (DONE, 2026-11-28)
 
-The only channel that touches the LLM seam: extend `april/llm/base.py`
-`ChatReply`/stream deltas to carry reasoning text (think traces), persist
-reasoning as a distinct evidence type in memory, admit curated traces through
-the same judge. The engine then learns about *thinking efficiently* — tool
-ordering, dead ends, verification habits.
+The LLM seam now carries the model's own thinking, and the engine can learn
+from it.
+
+- **Seam:** `ChatReply.reasoning` + `Delta.reasoning` (`april/llm/base.py`).
+  The OpenAI-compatible adapter reads `reasoning` / `reasoning_content`
+  (attribute or `model_extra`), so OpenRouter-normalized models and
+  DeepSeek-style providers both work; the native Ollama adapter reads
+  `message.thinking` and forwards it on its single stream delta.
+- **Capture:** `Runtime.respond` keeps the last non-empty reasoning across the
+  turn's model steps and `_remember_reflection` persists it as a distinct
+  memory type (`memory_type="reflection"`, tagged, capped at 4k chars); the
+  `Runtime.stream` path captures deltas the same way. Content-hash dedup
+  means repeated traces do not pile up.
+- **Channel 3 route:** `POST /api/learning/intake/reflection` `{limit}` (1..50)
+  → `Runtime.intake_reflections` → the judge with the third mission
+  (`kind="reflection"`: admit traces showing tool ordering, dead ends
+  avoided, efficient verification, or a reusable decision rule; reject
+  restatements and trivia) → admitted traces run the learn targets →
+  per-record {admitted, reason, tags, lessons}.
+- **macOS:** a "Learn from reflections" card in the Learning tab detail pane
+  (send button + admitted count).
+- **Verified live:** capture works (a real turn stored a trace), the judge
+  works (two real traces were **correctly rejected** — "meta-commentary
+  restating the task" and "simple enumeration and counting, no reusable
+  pattern"). The admit→learn leg is pinned offline: `ok: reflection intake`
+  (fake trace with a reasoning pattern → DryIntakeJudge → engine lesson;
+  a secret-bearing trace refused before any model call).
+- **Honest limit:** the current live model emits thin traces for simple
+  tasks, so the judge refuses them — a real signal, not a defect. Richer
+  multi-step work is what produces lessons here.
 
 ### Standing invariants (checked after every phase)
 

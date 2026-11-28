@@ -73,6 +73,9 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         data: str
         title: Optional[str] = None
 
+    class ReflectionIn(BaseModel):
+        limit: int = 5
+
     class LearningIn(BaseModel):
         passive_learning: Optional[bool] = None
 
@@ -330,6 +333,24 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
             "root": str(getattr(loader, "workspace", "")),
         }
 
+    @app.get("/api/skills/{name}")
+    def skill_detail(name: str) -> dict:
+        source = _source("skills")
+        loader = getattr(source, "loader", None)
+        if loader is None:
+            raise HTTPException(status_code=404, detail="skills unavailable")
+        skill = loader.load(name)
+        if skill is None:
+            raise HTTPException(status_code=404, detail=f"unknown skill {name!r}")
+        return {
+            "name": skill.name,
+            "description": skill.description,
+            "scope": skill.scope,
+            "path": str(skill.path),
+            "body": skill.body,
+            "text": skill.text,
+        }
+
     @app.get("/api/tools")
     def tools() -> dict:
         runtime = _runtime()
@@ -533,6 +554,12 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         return _runtime().learn_workflow_from_data(
             body.data, title=body.title or ""
         )
+
+    @app.post("/api/learning/intake/reflection")
+    def learning_intake_reflection(body: ReflectionIn) -> dict:
+        if not 1 <= body.limit <= 50:
+            raise HTTPException(status_code=422, detail="limit must be within 1..50")
+        return _runtime().intake_reflections(body.limit)
 
     @app.get("/api/settings/learning")
     def learning_settings() -> dict:

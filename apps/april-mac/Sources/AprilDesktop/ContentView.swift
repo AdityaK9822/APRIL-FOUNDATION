@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var app = app
@@ -11,23 +10,23 @@ struct ContentView: View {
                 TopDockBarView()
                     .frame(height: 52)
 
-                HStack(spacing: 0) {
-                    if app.sidebarVisible {
-                        SidebarView()
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                            .zIndex(1)
+                workspace
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .overlay(alignment: .leading) {
+                        if app.sidebarVisible {
+                            SidebarView()
+                                .transition(.move(edge: .leading))
+                                .zIndex(2)
+                        }
                     }
-
-                    workspace
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-
-                    if app.logsOpen {
-                        LiveLogSidebar()
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                            .zIndex(1)
+                    .overlay(alignment: .trailing) {
+                        if app.logsOpen {
+                            LiveLogSidebar()
+                                .transition(.move(edge: .trailing))
+                                .zIndex(2)
+                        }
                     }
-                }
             }
 
             if app.tab != .body && app.showLiveDevices && !app.logsOpen {
@@ -41,7 +40,6 @@ struct ContentView: View {
                 PaletteOverlay()
             }
         }
-        .animation(Motion.enabled(Motion.layout, reduce: reduceMotion), value: app.logsOpen)
         .background(Theme.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $app.configOpen) {

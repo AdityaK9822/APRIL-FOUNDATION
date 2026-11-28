@@ -9,6 +9,24 @@ from openai import AsyncOpenAI, OpenAI
 from .base import ChatReply, ChatRequest, Delta, ToolCall, ToolCallDelta
 
 
+def _reasoning(message) -> str:
+    """The provider's thinking text, under either field name, if any.
+
+    OpenRouter normalizes to `reasoning`; DeepSeek-style providers send
+    `reasoning_content`; the SDK may keep unknown fields on `model_extra`.
+    """
+    for name in ("reasoning", "reasoning_content"):
+        value = getattr(message, name, None)
+        if value:
+            return str(value)
+    extra = getattr(message, "model_extra", None) or {}
+    for name in ("reasoning", "reasoning_content"):
+        value = extra.get(name)
+        if value:
+            return str(value)
+    return ""
+
+
 class OpenAIModel:
     """Talks to any OpenAI-compatible endpoint.
 
@@ -47,6 +65,7 @@ class OpenAIModel:
             ],
             usage=getattr(response, "usage", None),
             finish_reason=response.choices[0].finish_reason,
+            reasoning=_reasoning(message),
         )
 
     async def stream(self, req: ChatRequest) -> AsyncIterator[Delta]:
@@ -73,4 +92,5 @@ class OpenAIModel:
                 tool_calls=calls,
                 usage=getattr(chunk, "usage", None),
                 finish_reason=choice.finish_reason,
+                reasoning=_reasoning(delta) or None,
             )

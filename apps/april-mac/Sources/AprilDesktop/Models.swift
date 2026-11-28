@@ -771,6 +771,27 @@ final class AppState {
         }
     }
 
+    /// Channel 3: captured thinking traces → judge → learn targets.
+    /// Returns a short status line for the Learning tab.
+    func learnFromReflections() async -> String? {
+        guard runtime.isLive else { return "Learning intake needs the live runtime." }
+        do {
+            let records = try await client.learnFromReflections(limit: 5)
+            if records.isEmpty { return "No reflections captured yet." }
+            let admitted = records.filter(\.admitted).count
+            logs.append(
+                RunEvent(
+                    type: "intake",
+                    message: "learning: reflections \(admitted)/\(records.count) admitted"
+                )
+            )
+            if logs.count > 200 { logs.removeFirst(logs.count - 200) }
+            return "\(admitted) of \(records.count) admitted."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// The passive-learning toggle: when on, admitted turns learn in the background.
     /// Local state sets synchronously; the runtime write-through is async behind it.
     func setPassiveLearning(_ value: Bool) {

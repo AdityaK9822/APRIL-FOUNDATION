@@ -8,14 +8,15 @@ from april.events import EventBus
 from april.learning import Engine, InMemoryLessonStore, MemoryTarget
 from april.learning.intake import DryIntakeJudge
 from april.llm import ChatReply, FakeModel
-from april.memory import InMemoryMemoryStore, Turn
+from april.memory import InMemoryMemoryStore, MemoryInput, Turn
 from april.memory.patterns import PatternStore
 from april.persona import Persona
 from april.runtime import Runtime
 from april.tools import BuiltinSource, McpRegistry, Toolset
+from april.tools.skills import SkillLoader, SkillsSource
 
 
-def _runtime(tmp_path: Path) -> Runtime:
+def _runtime(tmp_path: Path, sources=None) -> Runtime:
     return Runtime(
         FakeModel([ChatReply(text="hello")]),
         "test",
@@ -27,7 +28,7 @@ def _runtime(tmp_path: Path) -> Runtime:
             temperature=0.2,
             source="test",
         ),
-        Toolset([BuiltinSource(workspace=tmp_path)]),
+        Toolset(sources or [BuiltinSource(workspace=tmp_path)]),
         EventBus(),
         FakeDevices(),
     )
@@ -340,3 +341,80 @@ def test_learning_intake_data_authors_workflow(tmp_path):
     ).json()
     assert refused["admitted"] is False
     assert len(model.requests) == before
+
+
+def test_skill_transcript(tmp_path):
+    root = tmp_path / "skills"
+    (root / "demo").mkdir(parents=True)
+    (root / "demo" / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: demo skill\n---\n\n# Demo\n\nbody text\n",
+        encoding="utf-8",
+    )
+    client = TestClient(
+        create_app(
+            _runtime(tmp_path, [SkillsSource(SkillLoader(user_roots=[root]))]),
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+    detail = client.get("/api/skills/demo").json()
+    assert detail["body"].startswith("# Demo")
+    assert detail["text"].startswith("---")
+    assert client.get("/api/skills/nope").status_code == 404
+
+
+def test_learning_intake_reflection(tmp_path):
+    """Channel 3: stored thinking traces → judge → learn targets."""
+    memory = InMemoryMemoryStore()
+    memory.add_memory(
+        MemoryInput(
+            memory_type="reflection",
+            content={"text": "I listed the tools before calling one."},
+            tags=["reflection"],
+        )
+    )
+    runtime = Runtime(
+        FakeModel([ChatReply(text="ok")]),
+        "test",
+        memory,
+        Persona(
+            name="test",
+            system_text="You are a test.",
+            guardrails="",
+            temperature=0.2,
+            source="test",
+        ),
+        Toolset([BuiltinSource(workspace=tmp_path)]),
+        EventBus(),
+        FakeDevices(),
+        {
+            "memory": Engine(
+                MemoryTarget(memory),
+                FakeModel([ChatReply(text='{"entries": ["learned"]}')]),
+                "test",
+                library=InMemoryLessonStore(),
+                k=1,
+            )
+        },
+        learn_targets=("memory",),
+        intake=DryIntakeJudge(),
+    )
+    client = TestClient(
+        create_app(
+            runtime,
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+
+    assert (
+        client.post(
+            "/api/learning/intake/reflection", json={"limit": 0}
+        ).status_code
+        == 422
+    )
+    records = client.post(
+        "/api/learning/intake/reflection", json={"limit": 5}
+    ).json()["records"]
+    assert records[0]["admitted"] is True
+    assert records[0]["lessons"] == ["memory"]

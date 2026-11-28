@@ -1011,6 +1011,61 @@ def _check_workflow_intake() -> None:
     print("ok: data → workflow intake")
 
 
+def _check_reflection_intake() -> None:
+    from april.learning.intake import DryIntakeJudge
+
+    trace = "I listed the tools, picked body_read first, and checked its output before writing."
+    model = FakeModel(
+        [
+            ChatReply(text="ok", reasoning=trace),
+            ChatReply(text='{"entries": ["check tool output before writing"]}'),
+        ]
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        memory = InMemoryMemoryStore()
+        runtime = Runtime(
+            model,
+            "test",
+            memory,
+            Persona(
+                name="test", system_text="x", guardrails="", temperature=0.2, source="test"
+            ),
+            Toolset([]),
+            EventBus(),
+            FakeDevices(),
+            {
+                "memory": Engine(
+                    MemoryTarget(memory),
+                    FakeModel([ChatReply(text='{"entries": ["learned"]}')]),
+                    "test",
+                    library=InMemoryLessonStore(),
+                    k=1,
+                )
+            },
+            learn_targets=("memory",),
+            intake=DryIntakeJudge(),
+        )
+        runtime.respond("poll the devices", "r1")
+        reflections = runtime._reflections(5)
+        assert reflections and trace[:40] in reflections[0].content["text"]
+
+        result = runtime.intake_reflections(5)
+        assert result["records"][0]["admitted"]
+        assert result["records"][0]["lessons"] == ["memory"]
+
+        # A reflection carrying a secret is refused before any model call.
+        memory.add_memory(
+            MemoryInput(
+                memory_type="reflection",
+                content={"text": "api_key = hunter2secret99"},
+                tags=["reflection"],
+            )
+        )
+        refused = runtime.intake_reflections(5)["records"][0]
+        assert not refused["admitted"]
+    print("ok: reflection intake")
+
+
 def _check_body() -> None:
     fake = FakeDevices({"esp": {"temperature": 21.5}})
     assert fake.devices()[0].id == "esp"
@@ -1323,6 +1378,7 @@ def main() -> int:
     _check_intake()
     _check_experiment()
     _check_workflow_intake()
+    _check_reflection_intake()
     _check_body()
     _check_runtime()
     _check_api_pure()

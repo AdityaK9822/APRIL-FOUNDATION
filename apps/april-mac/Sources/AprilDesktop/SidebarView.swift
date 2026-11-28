@@ -160,7 +160,6 @@ struct SidebarView: View {
         }
         .padding(.top, 8)
         .padding(.bottom, 10)
-        .background(Theme.sidebar)
     }
 
     private func groupName(_ date: Date) -> String {

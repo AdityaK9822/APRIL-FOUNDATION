@@ -133,6 +133,7 @@ class Runtime:
         messages = self._messages(context, history, user_input)
         tool_schemas = self.tools.to_openai()
         reply = ChatReply(text="")
+        reasoning = ""
 
         for step in range(1, self.max_turns + 1):
             self.events.emit_status(
@@ -148,6 +149,8 @@ class Runtime:
                     think=think,
                 )
             )
+            if getattr(reply, "reasoning", ""):
+                reasoning = str(reply.reasoning)
             self._record_usage(reply.usage)
             self.events.emit_message_delta(reply.text, is_assistant=True)
             if not reply.tool_calls:
@@ -181,6 +184,7 @@ class Runtime:
 
         self.memory.remember(Turn(session_id, "user", user_input))
         self.memory.remember(Turn(session_id, "assistant", reply.text))
+        self._remember_reflection(session_id, reasoning)
         self._extract(session_id)
         self.events.emit_message_done("reply", reply.text, is_assistant=True)
         self.tools.fire_hook(HookEvent.STOP, {"reply": reply.text})
@@ -200,6 +204,7 @@ class Runtime:
         messages = self._messages(context, history, user_input)
         text = ""
         usage = None
+        reasoning = ""
         async for delta in self.model.stream(
             ChatRequest(
                 model=self.model_name,
@@ -209,12 +214,15 @@ class Runtime:
         ):
             if delta.usage is not None:
                 usage = delta.usage
+            if getattr(delta, "reasoning", None):
+                reasoning = str(delta.reasoning)
             if delta.text:
                 text += delta.text
                 yield delta.text
         self._record_usage(usage)
         self.memory.remember(Turn(session_id, "user", user_input))
         self.memory.remember(Turn(session_id, "assistant", text))
+        self._remember_reflection(session_id, reasoning)
         self.events.emit_message_done("reply", text, is_assistant=True)
 
     def device_status(self) -> list[Telemetry]:
@@ -384,6 +392,69 @@ class Runtime:
                         record["lessons"].append(name)
             records.append(record)
         return records
+
+    def _reflections(self, limit: int = 5) -> list:
+        """Stored thinking traces, newest first.
+
+        ponytail: recall-all filtered by type; promote to a typed query when
+        the memory store outgrows a few hundred reflections.
+        """
+        found = [
+            memory
+            for memory in self.memory.recall("", k=max(200, int(limit) * 10))
+            if memory.memory_type == "reflection"
+        ]
+        return found[: max(0, int(limit))]
+
+    def _remember_reflection(self, session_id: str, reasoning: str) -> None:
+        """Persist the model's thinking trace as a distinct evidence type."""
+        text = str(reasoning or "").strip()
+        if not text:
+            return
+        self.memory.add_memory(
+            MemoryInput(
+                memory_type="reflection",
+                content={"text": text[:4000]},
+                confidence=0.5,
+                tags=["reflection"],
+                session_id=session_id,
+            )
+        )
+
+    def intake_reflections(self, limit: int = 5) -> dict:
+        """Channel 3: captured thinking traces → judge → engine."""
+        if self.intake is None:
+            return {"records": [], "reason": "no intake judge configured"}
+        records = []
+        for memory in self._reflections(limit):
+            text = str(memory.content.get("text") or "")
+            admission = self.intake.judge(text, kind="reflection")
+            self.events.emit_status(
+                "intake",
+                {
+                    "admitted": admission.admitted,
+                    "reason": admission.reason[:160],
+                    "channel": "reflection",
+                },
+            )
+            record = {
+                "id": memory.id,
+                "admitted": admission.admitted,
+                "reason": admission.reason,
+                "tags": admission.tags,
+                "lessons": [],
+            }
+            if admission.admitted:
+                for name in self.learn_targets:
+                    engine = self.engines.get(name)
+                    if engine is None:
+                        continue
+                    self.events.emit_status("learn", {"target": name})
+                    lesson = engine.run(Trace(evidence=text))
+                    if lesson is not None:
+                        record["lessons"].append(name)
+            records.append(record)
+        return {"records": records}
 
     # -- channel 2: data → workflow
 
