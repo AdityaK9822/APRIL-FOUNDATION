@@ -65,6 +65,28 @@ class Runtime:
             "estimated_cost_usd": 0.0,
         }
 
+    def configure_model(
+        self,
+        model: Model,
+        model_name: str,
+        pricing: dict | None = None,
+    ) -> None:
+        """Swap the provider in place; sessions, the event bus and the library survive."""
+        self.model = model
+        self.model_name = model_name
+        if pricing is not None:
+            self.pricing = dict(pricing)
+        for engine in self.engines.values():
+            engine.model = model
+            engine.model_name = model_name
+            proposer = getattr(engine, "proposer", None)
+            if proposer is not None:
+                proposer.model = model
+                proposer.model_name = model_name
+        if self.extractor is not None:
+            self.extractor.llm = model
+            self.extractor.model = model_name
+
     def respond(
         self,
         user_input: str,
@@ -80,11 +102,18 @@ class Runtime:
 
         context = self.memory.recall(user_input, k=self.recall_k)
         history = self.memory.history(session_id, limit=self.history_k)
+        self.events.emit_status(
+            "recall", {"memories": len(context), "history": len(history)}
+        )
         messages = self._messages(context, history, user_input)
         tool_schemas = self.tools.to_openai()
         reply = ChatReply(text="")
 
-        for _ in range(self.max_turns):
+        for step in range(1, self.max_turns + 1):
+            self.events.emit_status(
+                "model",
+                {"model": self.model_name, "step": step, "tools": len(tool_schemas)},
+            )
             reply = self.model.complete(
                 ChatRequest(
                     model=self.model_name,
@@ -234,6 +263,7 @@ class Runtime:
         pending = self.memory.unprocessed(session_id)
         if not pending:
             return
+        self.events.emit_status("extract", {"messages": len(pending)})
         history = self.memory.history(session_id, limit=1000)
         old = history[: max(0, len(history) - len(pending))]
         extractions = self.extractor.extract_incremental(old, pending)
@@ -255,6 +285,7 @@ class Runtime:
         for name in self.learn_targets:
             engine = self.engines.get(name)
             if engine is not None:
+                self.events.emit_status("learn", {"target": name})
                 engine.run(
                     Trace(
                         session_id=session_id,

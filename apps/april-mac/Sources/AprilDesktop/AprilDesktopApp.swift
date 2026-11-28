@@ -35,10 +35,18 @@ struct AprilDesktopApp: App {
                     withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
+                Button(app.recentSessionsHidden ? "Show Recent Sessions" : "Hide Recent Sessions") {
+                    app.recentSessionsHidden.toggle()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Toggle Live Devices") {
                     withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.showLiveDevices.toggle() }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Toggle Live Logs") {
+                    withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.logsOpen.toggle() }
+                }
+                .keyboardShortcut("i", modifiers: .command)
                 Button("Runtime Settings…") { app.configOpen = true }
                     .keyboardShortcut(",", modifiers: .command)
 
@@ -84,9 +92,18 @@ enum ClientSelfCheck {
         MarkdownView.selfCheck()
         assert(abs(MockData.aprilOcean.temperature - 0.69) < 0.0001, "temperature derivation")
         assert(!MockData.reply(for: "poll the nodes").activities.isEmpty, "body demo turn")
+        assert(BarChart.fraction(50, of: 100) == 0.5, "chart fraction")
+        assert(BarChart.fraction(-10, of: 100) == 0, "chart clamps low")
+        assert(BarChart.fraction(150, of: 100) == 1, "chart clamps high")
         assert(Typeface.textSizes.allSatisfy { $0 >= 12 }, "type scale floor")
         assert(zip(Typeface.textSizes, Typeface.textSizes.dropFirst()).allSatisfy { $0 >= $1 },
                "type scale must not invert")
+        assert(TurnPhase.text(["status": "model", "metadata": ["model": "m", "step": 1]]) == "Asking m")
+        assert(TurnPhase.text(["status": "model", "metadata": ["model": "m", "step": 2]]) == "Reading the tool result")
+        assert(TurnPhase.text(["status": "extract", "metadata": ["messages": 2]]) == "Saving 2 messages to memory")
+        assert(TurnPhase.text(["status": "recall", "metadata": ["memories": 0, "history": 3]]) == "No memories yet · 3 turns")
+        assert(TurnPhase.text(["status": "recall", "metadata": ["memories": 4, "history": 9]]) == "Recalled 4 memories · 9 turns")
+        assert(TurnPhase.text(["status": "learn", "metadata": ["target": "memory"]]) == "Learning · memory")
         FileHandle.standardError.write(Data("april-desktop self-check ok\n".utf8))
     }
 }

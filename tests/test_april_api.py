@@ -69,6 +69,53 @@ def test_sessions_and_retired_routes(tmp_path):
     assert client.get("/api/patterns").status_code == 200
 
 
+def test_session_lifecycle(tmp_path):
+    """Create → chat → load exactly → rename/pin/archive → delete."""
+    client = _client(tmp_path)
+    session_id = client.post("/api/sessions/new").json()["session_id"]
+    client.post("/api/chat", json={"message": "  first   question ", "session_id": session_id})
+
+    listed = client.get("/api/sessions").json()["sessions"]
+    assert [row["id"] for row in listed] == [session_id]
+    assert listed[0]["title"] == "first question"
+    assert listed[0]["message_count"] == 2
+    assert listed[0]["pinned"] is False and listed[0]["archived"] is False
+
+    detail = client.get(f"/api/session/{session_id}").json()
+    assert [message["role"] for message in detail["messages"]] == ["user", "assistant"]
+    assert detail["messages"][0]["created_at"]
+    assert detail["title"] == "first question"
+
+    renamed = client.patch(f"/api/session/{session_id}", json={"title": "Renamed"})
+    assert renamed.json()["title"] == "Renamed"
+    assert client.patch(f"/api/session/{session_id}", json={"title": "  "}).status_code == 422
+    assert client.patch(f"/api/session/{session_id}", json={"pinned": True}).json()["pinned"] is True
+
+    client.patch(f"/api/session/{session_id}", json={"archived": True})
+    assert client.get("/api/sessions").json()["sessions"] == []
+    archived = client.get("/api/sessions?include_archived=true").json()["sessions"]
+    assert archived[0]["id"] == session_id and archived[0]["archived"] is True
+
+    deleted = client.delete(f"/api/session/{session_id}").json()
+    assert deleted == {"deleted": True, "deleted_messages": 2, "session_id": session_id}
+    assert client.get(f"/api/session/{session_id}").status_code == 404
+    assert client.patch(f"/api/session/{session_id}", json={"pinned": True}).status_code == 404
+    assert client.delete(f"/api/session/{session_id}").status_code == 404
+    assert client.get("/api/sessions?include_archived=true").json()["sessions"] == []
+
+
+def test_session_current_accepts_explicit_id(tmp_path):
+    """A client owns which session is open; the server has no opinion."""
+    client = _client(tmp_path)
+    first = client.post("/api/sessions/new").json()["session_id"]
+    second = client.post("/api/sessions/new").json()["session_id"]
+    client.post("/api/chat", json={"message": "in first", "session_id": first})
+    client.post("/api/chat", json={"message": "in second", "session_id": second})
+    payload = client.get(f"/api/session/current?session_id={first}").json()
+    assert payload["session_id"] == first
+    assert [message["content"] for message in payload["messages"]][0] == "in first"
+
+
 def test_mcp_crud(tmp_path):
     client = _client(tmp_path)
     created = client.post(
@@ -79,3 +126,60 @@ def test_mcp_crud(tmp_path):
     assert created.json()["id"] == "local"
     assert client.get("/api/mcp/servers").json()["servers"][0]["name"] == "Local"
     assert client.delete("/api/mcp/servers/local").status_code == 200
+
+
+def test_llm_settings_roundtrip(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text(
+        'OPENAI_API_BASE_URL="http://old/v1"\nOPENAI_MODEL="old"\n# keep me\n',
+        encoding="utf-8",
+    )
+    for key in ("OPENAI_API_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY", "APRIL_LLM"):
+        monkeypatch.delenv(key, raising=False)
+
+    runtime = _runtime(tmp_path)
+    app = create_app(
+        runtime,
+        registry=McpRegistry(tmp_path / "mcp.json"),
+        patterns=PatternStore(tmp_path / "patterns.db"),
+        env_file=env,
+    )
+    client = TestClient(app)
+
+    assert client.get("/api/settings/llm").json() == {
+        "provider": "openai",
+        "base_url": "http://old/v1",
+        "model": "old",
+        "key_set": False,
+    }
+
+    response = client.put(
+        "/api/settings/llm",
+        json={
+            "base_url": "https://openrouter.ai/api/v1/",
+            "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "api_key": "sk-test",
+            "provider": "openai",
+        },
+    )
+    assert response.status_code == 200
+    saved = response.json()
+    assert saved["base_url"] == "https://openrouter.ai/api/v1"
+    assert saved["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert saved["key_set"] is True
+    assert "api_key" not in saved
+
+    text = env.read_text(encoding="utf-8")
+    assert "# keep me" in text
+    assert 'OPENAI_API_KEY="sk-test"' in text
+    assert 'APRIL_LLM="openai"' in text
+    assert runtime.model_name == "nvidia/nemotron-3-ultra-550b-a55b:free"
+
+    after = client.get("/api/settings/llm").json()
+    assert after["key_set"] is True
+    assert "api_key" not in after
+
+    assert (
+        client.put("/api/settings/llm", json={"base_url": "ftp://x", "model": "m"}).status_code
+        == 422
+    )

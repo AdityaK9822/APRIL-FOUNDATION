@@ -35,6 +35,9 @@ runs/
 
 # Build and editor artifacts.
 build/
+.build/
+apps/april-mac/dist/
+apps/april-mac/.swiftpm/
 *.egg-info/
 web/node_modules/
 web/dist/

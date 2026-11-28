@@ -11,10 +11,10 @@ import json
 from typing import Optional
 from uuid import uuid4
 
-from .serialize import event_to_dict, session_payload
+from .serialize import event_to_dict, session_payload, session_summary
 
 
-def create_app(runtime=None, *, registry=None, patterns=None):
+def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
     from fastapi import FastAPI, HTTPException, Query, Request
     from fastapi.responses import StreamingResponse
     from pydantic import BaseModel
@@ -34,6 +34,11 @@ def create_app(runtime=None, *, registry=None, patterns=None):
 
     class SessionIn(BaseModel):
         session_id: Optional[str] = None
+
+    class SessionPatch(BaseModel):
+        title: Optional[str] = None
+        pinned: Optional[bool] = None
+        archived: Optional[bool] = None
 
     class StatusIn(BaseModel):
         status: str
@@ -56,19 +61,33 @@ def create_app(runtime=None, *, registry=None, patterns=None):
         env: Optional[dict[str, str]] = None
         enabled: Optional[bool] = None
 
+    class LLMIn(BaseModel):
+        base_url: str
+        model: str
+        api_key: Optional[str] = None
+        provider: Optional[str] = None
+
     app = FastAPI(title="APRIL")
     app.state.runtime = runtime
     app.state.registry = registry or McpRegistry()
     app.state.patterns = patterns or PatternStore()
     app.state.current_session = "default"
+    app.state.settings = None
+    app.state.env_file = env_file or ".env"
 
     def _runtime():
         if app.state.runtime is None:
             from ..app import build
+
+            app.state.runtime = build(_settings())
+        return app.state.runtime
+
+    def _settings():
+        if app.state.settings is None:
             from ..config import Settings
 
-            app.state.runtime = build(Settings.from_env())
-        return app.state.runtime
+            app.state.settings = Settings.from_env(str(app.state.env_file))
+        return app.state.settings
 
     def _source(name: str):
         for source in getattr(_runtime().tools, "sources", []):
@@ -91,6 +110,15 @@ def create_app(runtime=None, *, registry=None, patterns=None):
                 refresh()
             except Exception:
                 pass
+
+    def _title_if_needed(runtime, session_id: str, message: str) -> None:
+        """Name a session from its first user turn, once."""
+        info = runtime.memory.session(session_id)
+        if info is None or info.metadata.get("title"):
+            return
+        title = " ".join(message.split())[:48].strip()
+        if title:
+            runtime.memory.update_session_metadata(session_id, {"title": title})
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -158,6 +186,7 @@ def create_app(runtime=None, *, registry=None, patterns=None):
                 reply = await asyncio.to_thread(
                     runtime.respond, body.message, session_id, think=body.think
                 )
+                _title_if_needed(runtime, session_id, body.message)
                 yield (
                     "event: message.delta\ndata: "
                     + json.dumps({"content": reply})
@@ -194,31 +223,71 @@ def create_app(runtime=None, *, registry=None, patterns=None):
         return {"session_id": app.state.current_session, **_runtime().usage}
 
     @app.get("/api/session/current")
-    def session_current() -> dict:
+    def session_current(session_id: Optional[str] = None) -> dict:
         runtime = _runtime()
+        target = session_id or app.state.current_session
+        info = runtime.memory.session(target)
         return session_payload(
-            app.state.current_session,
-            runtime.memory.history(app.state.current_session, limit=200),
+            target,
+            runtime.memory.history(target, limit=200),
+            info.metadata if info else None,
         )
 
     @app.get("/api/sessions")
-    def sessions_list(limit: int = 100) -> dict:
+    def sessions_list(limit: int = 100, include_archived: bool = False) -> dict:
+        rows = _runtime().memory.sessions(limit=limit, include_archived=include_archived)
         return {
-            "sessions": _runtime().memory.sessions(limit=limit),
+            "sessions": [session_summary(row) for row in rows],
             "available": True,
         }
 
     @app.post("/api/sessions/new")
     def sessions_new() -> dict:
         app.state.current_session = f"session-{uuid4().hex[:8]}"
+        _runtime().memory.ensure_session(app.state.current_session)
         return {"session_id": app.state.current_session, "status": "created"}
 
     @app.get("/api/session/{session_id}")
-    def session_get(session_id: str, limit: int = 200) -> dict:
+    def session_get(session_id: str, limit: int = 200, before_id: Optional[int] = None) -> dict:
+        runtime = _runtime()
+        info = runtime.memory.session(session_id)
+        if info is None:
+            raise HTTPException(status_code=404, detail="unknown session")
         return session_payload(
             session_id,
-            _runtime().memory.history(session_id, limit=limit),
+            runtime.memory.history(session_id, limit=limit, before_id=before_id),
+            info.metadata,
         )
+
+    @app.patch("/api/session/{session_id}")
+    def session_patch(session_id: str, body: SessionPatch) -> dict:
+        patch = body.model_dump(exclude_none=True)
+        if "title" in patch:
+            patch["title"] = str(patch["title"]).strip()
+            if not patch["title"]:
+                raise HTTPException(status_code=422, detail="title cannot be empty")
+        metadata = _runtime().memory.update_session_metadata(session_id, patch)
+        if metadata is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        info = _runtime().memory.session(session_id)
+        return session_summary(
+            {
+                "id": session_id,
+                "created_at": info.created_at if info else "",
+                "message_count": info.message_count if info else 0,
+                "metadata": metadata,
+            }
+        )
+
+    @app.delete("/api/session/{session_id}")
+    def session_delete(session_id: str) -> dict:
+        runtime = _runtime()
+        if runtime.memory.session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        messages, _ = runtime.memory.delete_session(session_id)
+        if app.state.current_session == session_id:
+            app.state.current_session = f"session-{uuid4().hex[:8]}"
+        return {"deleted": True, "deleted_messages": messages, "session_id": session_id}
 
     @app.post("/api/session/restore")
     def session_restore(body: SessionIn) -> dict:
@@ -336,6 +405,63 @@ def create_app(runtime=None, *, registry=None, patterns=None):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return {"id": pattern_id, "status": body.status}
+
+    @app.get("/api/settings/llm")
+    def llm_settings() -> dict:
+        settings = _settings()
+        return {
+            "provider": settings.llm,
+            "base_url": settings.api_base_url,
+            "model": settings.model,
+            "key_set": bool(settings.api_key),
+        }
+
+    @app.put("/api/settings/llm")
+    def llm_update(body: LLMIn) -> dict:
+        import os
+        from dataclasses import replace
+
+        from ..config import write_env
+        from ..llm.ollama import OllamaModel
+        from ..llm.openai import OpenAIModel
+
+        base_url = body.base_url.strip().rstrip("/")
+        model_name = body.model.strip()
+        if not base_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="base_url must start with http:// or https://")
+        if not model_name:
+            raise HTTPException(status_code=422, detail="model is required")
+
+        settings = _settings()
+        provider = (body.provider or "").strip().lower()
+        if provider not in ("openai", "ollama"):
+            provider = "ollama" if ":11434" in base_url else "openai"
+
+        api_key = (body.api_key or "").strip() or settings.api_key
+        updates = {
+            "OPENAI_API_BASE_URL": base_url,
+            "OPENAI_MODEL": model_name,
+            "APRIL_LLM": provider,
+        }
+        if (body.api_key or "").strip():
+            updates["OPENAI_API_KEY"] = api_key
+        write_env(updates, app.state.env_file)
+        os.environ.update(updates)
+
+        updated = replace(
+            settings, model=model_name, api_base_url=base_url, api_key=api_key, llm=provider
+        )
+        model = (
+            OllamaModel(base_url) if provider == "ollama" else OpenAIModel(api_key, base_url)
+        )
+        _runtime().configure_model(model, model_name, updated.pricing_per_1k())
+        app.state.settings = updated
+        return {
+            "provider": provider,
+            "base_url": base_url,
+            "model": model_name,
+            "key_set": bool(api_key),
+        }
 
     @app.get("/api/experience")
     def experience_retired():

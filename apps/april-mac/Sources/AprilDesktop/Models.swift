@@ -77,10 +77,45 @@ struct ChatMessage: Identifiable, Sendable {
     var activities: [ToolActivity] = []
     var blocked: BlockInfo?
     var artifacts: [ArtifactItem] = []
-    var reasoning: ReasoningSummary?
+    /// What the runtime is doing right now; empty when idle.
+    var phase = ""
+    /// The real steps this turn took, oldest first.
+    var steps: [TurnStep] = []
     var attachments: [Attachment] = []
     var isStreaming = false
     var interrupted = false
+}
+
+struct TurnStep: Identifiable, Sendable {
+    var id = UUID()
+    var title: String
+    var detail = ""
+    var date = Date()
+}
+
+/// One line per backend status event, in the order the runtime does the work.
+enum TurnPhase {
+    static func text(_ payload: [String: Any]) -> String {
+        let meta = payload["metadata"] as? [String: Any] ?? [:]
+        switch payload["status"] as? String ?? "" {
+        case "recall":
+            let memories = meta["memories"] as? Int ?? 0
+            let turns = meta["history"] as? Int ?? 0
+            return memories > 0
+                ? "Recalled \(memories) memories · \(turns) turns"
+                : "No memories yet · \(turns) turns"
+        case "model":
+            let model = meta["model"] as? String ?? "the model"
+            let step = meta["step"] as? Int ?? 1
+            return step <= 1 ? "Asking \(model)" : "Reading the tool result"
+        case "extract":
+            return "Saving \(meta["messages"] as? Int ?? 0) messages to memory"
+        case "learn":
+            return "Learning · \(meta["target"] as? String ?? "engine")"
+        default:
+            return payload["status"] as? String ?? "working"
+        }
+    }
 }
 
 struct ChatSession: Identifiable, Hashable, Sendable {
@@ -89,6 +124,7 @@ struct ChatSession: Identifiable, Hashable, Sendable {
     var date: Date
     var messageCount: Int = 0
     var pinned: Bool = false
+    var archived: Bool = false
 }
 
 struct ToolActivity: Identifiable, Sendable {
@@ -123,12 +159,6 @@ struct BlockInfo: Sendable {
     var command: String
     var reason: String
     var recoverable: Bool
-}
-
-struct ReasoningSummary: Sendable {
-    var seconds: Double
-    var candidates: Int
-    var stages: [String]
 }
 
 struct ArtifactItem: Identifiable, Hashable, Sendable {
@@ -247,6 +277,16 @@ struct MemoryPattern: Identifiable, Sendable {
     var date: Date
 }
 
+/// The live LLM provider. The key is never returned by the API — only whether one is set.
+struct LLMSettings: Sendable {
+    var provider: String = "openai"
+    var baseURL: String = ""
+    var model: String = ""
+    var keySet: Bool = false
+
+    static let empty = LLMSettings()
+}
+
 struct OceanVector: Hashable, Sendable {
     var openness: Int
     var conscientiousness: Int
@@ -354,11 +394,11 @@ final class AppState {
     var tab: TopDockTab = .home {
         didSet { pushHistory(tab) }
     }
-    var sidebarVisible = true
+    var sidebarVisible = false
     var showLiveDevices = true
     var themeMode: ThemeMode = .dark
     var paletteOpen = false
-    var inspectorOpen = false
+    var logsOpen = false
     var configOpen = false
     var mcpAddOpen = false
     var selectedArtifact: ArtifactItem?
@@ -368,6 +408,12 @@ final class AppState {
     var endpoint = "127.0.0.1:8000"
     var workspaceLabel = "APRIL_AGENT"
     var sessionID = "default"
+    var thinkEnabled = UserDefaults.standard.bool(forKey: "april.think") {
+        didSet { UserDefaults.standard.set(thinkEnabled, forKey: "april.think") }
+    }
+    var recentSessionsHidden = UserDefaults.standard.bool(forKey: "april.recentsHidden") {
+        didSet { UserDefaults.standard.set(recentSessionsHidden, forKey: "april.recentsHidden") }
+    }
     var lastError: String?
     var usage = UsageInfo.zero
 
@@ -380,13 +426,18 @@ final class AppState {
     var isStreaming = false
     var queuedPrompt: String?
     var pinned: Set<String> = []
+    var unread: Set<String> = []
+    var archived: Set<String> = []
 
     // data
     var devices: [ESP32DeviceNode] = []
     var deviceEvents: [RunEvent] = []
+    /// Every runtime event, oldest first; the live-log sidebar renders this.
+    var logs: [RunEvent] = []
     var lessons: [LessonItem] = []
     var workflows: [AIWorkflow] = []
     var patterns: [MemoryPattern] = []
+    var llm = LLMSettings.empty
     var learnTargets: [String] = []
     var mcpServers: [MCPServerItem] = []
     var tools: [ToolItem] = []
@@ -405,12 +456,18 @@ final class AppState {
     private var history: [TopDockTab] = [.home]
     private var historyIndex = 0
     private var pushingHistory = false
+    /// Titles renamed locally; the runtime has no rename route, so these live in
+    /// UserDefaults and are re-applied whenever the session list is reloaded.
+    private var titleOverrides: [String: String] = [:]
 
     private init() {
         themeMode = ThemeMode(
             rawValue: UserDefaults.standard.string(forKey: "april.theme") ?? ""
         ) ?? .dark
-        pinned = Self.loadPinned()
+        pinned = Self.loadSet("april.pinned")
+        unread = Self.loadSet("april.unread")
+        archived = Self.loadSet("april.archived")
+        titleOverrides = UserDefaults.standard.dictionary(forKey: "april.titles") as? [String: String] ?? [:]
         applyTheme()
     }
 
@@ -441,10 +498,23 @@ final class AppState {
         }
     }
 
+    func saveLLM(provider: String, baseURL: String, model: String, apiKey: String) async -> String? {
+        guard runtime.isLive else { return "Start the Python runtime first." }
+        do {
+            llm = try await client.updateLLMSettings(
+                provider: provider, baseURL: baseURL, model: model, apiKey: apiKey
+            )
+            return nil
+        } catch {
+            return "Could not save the provider: \(error.localizedDescription)"
+        }
+    }
+
     private func loadLive() async {
         lastError = nil
         devices = []
         deviceEvents = []
+        logs = []
         lessons = []
         workflows = []
         files = []
@@ -457,7 +527,8 @@ final class AppState {
                     title: row.title ?? "Session \(row.id.prefix(8))",
                     date: row.date,
                     messageCount: row.messageCount,
-                    pinned: pinned.contains(row.id)
+                    pinned: row.pinned,
+                    archived: row.archived
                 )
             }
             let current = try await client.fetchCurrentSession()
@@ -470,6 +541,7 @@ final class AppState {
             let mcp = try await client.fetchMCP()
             mcpServers = mcp
             patterns = try await client.fetchPatterns()
+            llm = (try? await client.fetchLLMSettings()) ?? .empty
             client.startEventStream { [weak self] message in
                 self?.handleRuntimeEvent(message)
             }
@@ -482,6 +554,8 @@ final class AppState {
         sessions = MockData.sessions.map { session in
             var copy = session
             copy.pinned = pinned.contains(session.id)
+            copy.archived = archived.contains(session.id)
+            if let renamed = titleOverrides[session.id] { copy.title = renamed }
             return copy
         }
         demoTranscripts = MockData.transcripts
@@ -490,6 +564,7 @@ final class AppState {
         sessionID = activeSessionID ?? "demo"
         devices = MockData.devices
         deviceEvents = MockData.deviceEvents
+        logs = MockData.deviceEvents
         lessons = MockData.lessons
         workflows = MockData.workflows
         patterns = MockData.patterns
@@ -513,7 +588,7 @@ final class AppState {
                 activeSessionID = id
                 messages = []
                 sessions = try await client.fetchSessions().map {
-                    ChatSession(id: $0.id, title: $0.title ?? "Session \($0.id.prefix(8))", date: $0.date, messageCount: $0.messageCount, pinned: pinned.contains($0.id))
+                    ChatSession(id: $0.id, title: $0.title ?? "Session \($0.id.prefix(8))", date: $0.date, messageCount: $0.messageCount, pinned: $0.pinned, archived: $0.archived)
                 }
             } catch {
                 lastError = "Could not create a session: \(error.localizedDescription)"
@@ -531,6 +606,8 @@ final class AppState {
 
     func restoreSession(_ session: ChatSession) async {
         if activeSessionID == session.id { return }
+        unread.remove(session.id)
+        Self.saveSet(unread, "april.unread")
         if runtime.isLive {
             do {
                 try await client.restore(id: session.id)
@@ -552,16 +629,88 @@ final class AppState {
         messages = demoTranscripts[session.id] ?? []
     }
 
-    func togglePin(_ session: ChatSession) {
-        if pinned.contains(session.id) {
-            pinned.remove(session.id)
-        } else {
-            pinned.insert(session.id)
+    /// Live mode writes through to the runtime; demo mode keeps its local view.
+    private func persist(
+        _ session: ChatSession,
+        title: String? = nil,
+        pinned: Bool? = nil,
+        archived: Bool? = nil
+    ) async -> Bool {
+        guard runtime.isLive else { return true }
+        do {
+            try await client.updateSession(id: session.id, title: title, pinned: pinned, archived: archived)
+            return true
+        } catch {
+            lastError = "Could not update \(session.id): \(error.localizedDescription)"
+            return false
         }
+    }
+
+    func togglePin(_ session: ChatSession) async {
+        let next = !session.pinned
+        guard await persist(session, pinned: next) else { return }
         if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index].pinned = pinned.contains(session.id)
+            sessions[index].pinned = next
         }
-        Self.savePinned(pinned)
+        if !runtime.isLive {
+            if next { pinned.insert(session.id) } else { pinned.remove(session.id) }
+            Self.saveSet(pinned, "april.pinned")
+        }
+    }
+
+    func markUnread(_ session: ChatSession) {
+        unread.insert(session.id)
+        Self.saveSet(unread, "april.unread")
+    }
+
+    func rename(_ session: ChatSession, to title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, await persist(session, title: trimmed) else { return }
+        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[index].title = trimmed
+        }
+        if !runtime.isLive {
+            titleOverrides[session.id] = trimmed
+            UserDefaults.standard.set(titleOverrides, forKey: "april.titles")
+        }
+    }
+
+    func setArchived(_ session: ChatSession, _ value: Bool) async {
+        guard await persist(session, archived: value) else { return }
+        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[index].archived = value
+        }
+        if !runtime.isLive {
+            if value { archived.insert(session.id) } else { archived.remove(session.id) }
+            Self.saveSet(archived, "april.archived")
+        }
+    }
+
+    /// Deletes the session and its transcript. Structured memories survive.
+    func deleteSession(_ session: ChatSession) async {
+        if runtime.isLive {
+            do {
+                try await client.deleteSession(id: session.id)
+            } catch {
+                lastError = "Could not delete \(session.id): \(error.localizedDescription)"
+                return
+            }
+        }
+        sessions.removeAll { $0.id == session.id }
+        demoTranscripts[session.id] = nil
+        pinned.remove(session.id)
+        unread.remove(session.id)
+        archived.remove(session.id)
+        titleOverrides[session.id] = nil
+        Self.saveSet(pinned, "april.pinned")
+        Self.saveSet(unread, "april.unread")
+        Self.saveSet(archived, "april.archived")
+        UserDefaults.standard.set(titleOverrides, forKey: "april.titles")
+        if activeSessionID == session.id {
+            activeSessionID = nil
+            sessionID = "default"
+            messages = []
+        }
     }
 
     // MARK: Sending
@@ -584,6 +733,14 @@ final class AppState {
             outgoing += "\n\nAttached context:\n" + attached.map { "- \($0.kind == .device ? "device" : "file"): \($0.path)" }.joined(separator: "\n")
         }
 
+        // Make sure the active chat shows up in history as soon as a message is
+        // sent — including the default chat window, which only becomes a real
+        // session row on the backend once a turn is remembered.
+        if activeSessionID == nil { activeSessionID = sessionID }
+        if let id = activeSessionID, !sessions.contains(where: { $0.id == id }) {
+            sessions.insert(ChatSession(id: id, title: "New session", date: Date()), at: 0)
+        }
+
         var user = ChatMessage(role: .user, text: text)
         user.attachments = attached
         messages.append(user)
@@ -598,19 +755,24 @@ final class AppState {
         streamTask = Task { [weak self] in
             guard let self else { return }
             let stream = self.runtime.isLive
-                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID)
+                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID, think: self.thinkEnabled)
                 : self.client.demoChat(prompt: text)
             var finalText = ""
             for await event in stream {
                 if Task.isCancelled { break }
                 switch event {
                 case .started:
-                    break
+                    self.updateMessage(assistantID) { $0.phase = "Sending to the runtime" }
+                case .phase(let text):
+                    self.updateMessage(assistantID) { message in
+                        message.phase = text
+                        if message.steps.last?.title != text {
+                            message.steps.append(TurnStep(title: text))
+                        }
+                    }
                 case .delta(let chunk):
                     finalText += chunk
                     self.updateMessage(assistantID) { $0.text = finalText }
-                case .reasoning(let reasoning):
-                    self.updateMessage(assistantID) { $0.reasoning = reasoning }
                 case .activity(let activity):
                     self.updateMessage(assistantID) { $0.activities.append(activity) }
                 case .activityUpdate(let id, let status, let result):
@@ -630,11 +792,13 @@ final class AppState {
                     self.updateMessage(assistantID) {
                         $0.text = full.isEmpty ? finalText : full
                         $0.isStreaming = false
+                        $0.phase = ""
                     }
                 case .failed(let message):
                     self.updateMessage(assistantID) {
                         $0.text = $0.text.isEmpty ? "The runtime returned an error." : $0.text
                         $0.isStreaming = false
+                        $0.phase = ""
                         $0.activities.append(
                             ToolActivity(name: "error", summary: message, status: .failed, result: message)
                         )
@@ -645,6 +809,7 @@ final class AppState {
                 self.updateMessage(assistantID) {
                     $0.isStreaming = false
                     $0.interrupted = true
+                    $0.phase = ""
                 }
             }
             self.finishTurn()
@@ -659,6 +824,18 @@ final class AppState {
                 guard let self else { return }
                 if let fresh = try? await self.client.fetchUsage() {
                     self.usage = fresh
+                }
+                if let rows = try? await self.client.fetchSessions() {
+                    self.sessions = rows.map {
+                        ChatSession(
+                            id: $0.id,
+                            title: $0.title ?? "Session \\($0.id.prefix(8))",
+                            date: $0.date,
+                            messageCount: $0.messageCount,
+                            pinned: $0.pinned,
+                            archived: $0.archived
+                        )
+                    }
                 }
             }
         }
@@ -745,11 +922,21 @@ final class AppState {
             let args = payload["tool_args"].flatMap { Self.summary($0) } ?? ""
             let activity = ToolActivity(id: UUID(), name: name, summary: args)
             appendActivity(activity, callID: callID)
+            recordPhase("Running \(name)", detail: args)
         case "tool_call.done":
             let callID = payload["tool_call_id"] as? String ?? ""
             let success = payload["success"] as? Bool ?? false
             let result = payload["result"] as? String ?? ""
             completeActivity(callID: callID, success: success, result: result)
+            let name = payload["tool_name"] as? String ?? "tool"
+            recordPhase(
+                success ? "\(name) returned" : "\(name) failed",
+                detail: String(result.prefix(160))
+            )
+        case "status":
+            let status = payload["status"] as? String ?? "status"
+            deviceEvents.append(RunEvent(type: "status", message: status))
+            recordPhase(TurnPhase.text(payload))
         case "error":
             let text = payload["message"] as? String ?? "runtime error"
             lastError = text
@@ -761,16 +948,46 @@ final class AppState {
             let text = payload["message"] as? String ?? Self.summary(payload)
             deviceEvents.append(RunEvent(type: "telemetry", message: text))
             if deviceEvents.count > 120 { deviceEvents.removeFirst(deviceEvents.count - 120) }
-        case "status":
-            let status = payload["status"] as? String ?? "status"
-            deviceEvents.append(RunEvent(type: "status", message: status))
         default:
             break
         }
+
+        guard type != "message.delta" else { return }
+        let summary: String
+        switch type {
+        case "tool_call.start":
+            let name = payload["tool_name"] as? String ?? "tool"
+            let args = payload["tool_args"].flatMap { Self.summary($0) } ?? ""
+            summary = args.isEmpty ? name : "\(name) \(args)"
+        case "tool_call.done":
+            let name = payload["tool_name"] as? String ?? "tool"
+            let ok = payload["success"] as? Bool ?? false
+            let result = payload["result"] as? String ?? ""
+            summary = "\(ok ? "ok" : "failed") · \(name) · \(result.prefix(120))"
+        case "tool_call.output":
+            summary = (payload["text"] as? String) ?? Self.summary(payload)
+        case "message.done":
+            summary = (payload["full_content"] as? String).map { String($0.prefix(120)) } ?? "reply"
+        case "log":
+            summary = "\(payload["level"] as? String ?? "log") · \(payload["message"] as? String ?? "")"
+        default:
+            summary = (payload["message"] as? String)
+                ?? (payload["status"] as? String)
+                ?? Self.summary(payload)
+        }
+        logs.append(RunEvent(type: type, message: summary))
+        if logs.count > 200 { logs.removeFirst(logs.count - 200) }
     }
 
-    private func appendActivity(_ activity: ToolActivity, callID: String) {
+    private func recordPhase(_ title: String, detail: String = "") {
         guard let index = activeAssistantIndex() else { return }
+        messages[index].phase = title
+        if messages[index].steps.last?.title != title {
+            messages[index].steps.append(TurnStep(title: title, detail: detail))
+        }
+    }
+
+    private func appendActivity(_ activity: ToolActivity, callID: String) {        guard let index = activeAssistantIndex() else { return }
         var copy = activity
         copy.id = UUID()
         messages[index].activities.append(copy)
@@ -1028,7 +1245,9 @@ final class AppState {
     private func updateSessionMeta() {
         guard let id = activeSessionID, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         sessions[index].messageCount = messages.count
-        if sessions[index].title.hasPrefix("New session") || sessions[index].title.hasPrefix("Local") {
+        if sessions[index].title.hasPrefix("New session")
+            || sessions[index].title.hasPrefix("Local")
+            || sessions[index].title.hasPrefix("Session ") {
             if let firstUser = messages.first(where: { $0.role == .user })?.text {
                 sessions[index].title = String(firstUser.prefix(42))
             }
@@ -1047,14 +1266,14 @@ final class AppState {
         return String(describing: value)
     }
 
-    private static func loadPinned() -> Set<String> {
-        guard let data = UserDefaults.standard.data(forKey: "april.pinned"),
+    private static func loadSet(_ key: String) -> Set<String> {
+        guard let data = UserDefaults.standard.data(forKey: key),
               let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return Set(ids)
     }
 
-    private static func savePinned(_ ids: Set<String>) {
+    private static func saveSet(_ ids: Set<String>, _ key: String) {
         guard let data = try? JSONEncoder().encode(Array(ids).sorted()) else { return }
-        UserDefaults.standard.set(data, forKey: "april.pinned")
+        UserDefaults.standard.set(data, forKey: key)
     }
 }

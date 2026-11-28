@@ -6,7 +6,7 @@ import json
 import os
 import urllib.request
 
-from .base import Device, Telemetry
+from .base import Device, Telemetry, actuation_denied
 
 
 class ESP32Devices:
@@ -17,16 +17,44 @@ class ESP32Devices:
     def devices(self) -> list[Device]:
         return list(self._devices)
 
+    def _find(self, device_id: str) -> Device | None:
+        return next((item for item in self._devices if item.id == device_id), None)
+
     def read(self, device_id: str) -> Telemetry:
-        device = next(
-            (item for item in self._devices if item.id == device_id), None
-        )
+        device = self._find(device_id)
         if device is None:
             return Telemetry(device_id=device_id, ok=False, error="unknown device")
         if not device.address:
             return Telemetry(device_id=device_id, ok=False, error="device has no address")
         try:
             with urllib.request.urlopen(device.address, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8", "replace")
+            payload = json.loads(raw)
+        except Exception as exc:
+            return Telemetry(device_id=device_id, ok=False, error=str(exc))
+        return Telemetry(
+            device_id=device_id,
+            ok=True,
+            data=payload if isinstance(payload, dict) else {"value": payload},
+        )
+
+    def write(self, device_id: str, command: dict) -> Telemetry:
+        device = self._find(device_id)
+        if device is None:
+            return Telemetry(device_id=device_id, ok=False, error="unknown device")
+        if not device.address:
+            return Telemetry(device_id=device_id, ok=False, error="device has no address")
+        denied = actuation_denied(device)
+        if denied:
+            return Telemetry(device_id=device_id, ok=False, error=denied)
+        try:
+            request = urllib.request.Request(
+                device.address,
+                data=json.dumps(command).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
             payload = json.loads(raw)
         except Exception as exc:

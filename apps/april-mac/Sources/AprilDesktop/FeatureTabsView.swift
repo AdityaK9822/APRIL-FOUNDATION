@@ -11,27 +11,7 @@ struct FeatureScaffold<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(Typeface.title)
-                            .tracking(-0.4)
-                            .foregroundStyle(Theme.ink)
-                        Text(subtitle)
-                            .font(Typeface.ui)
-                            .foregroundStyle(Theme.muted)
-                    }
-                    if let badge {
-                        Text(badge)
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 8)
-                            .frame(height: 20)
-                            .background(Capsule().fill(Theme.accent.opacity(0.10)))
-                            .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.3), lineWidth: 0.5))
-                    }
-                    Spacer()
-                }
+                PageHeader(title: title, subtitle: subtitle, badge: badge)
                 content()
             }
             .frame(maxWidth: 1080)
@@ -44,58 +24,16 @@ struct FeatureScaffold<Content: View>: View {
     }
 }
 
-struct Chip: View {
-    let text: String
-    var color: Color = Theme.muted
-
-    var body: some View {
-        Text(text)
-            .font(Typeface.micro)
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Capsule().fill(color.opacity(0.10)))
-            .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 0.5))
-    }
-}
-
 struct RouteMissingCard: View {
     let route: String
     let detail: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 32, height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.muted.opacity(0.10))
-                )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("Not wired")
-                        .font(Typeface.uiMedium)
-                        .foregroundStyle(Theme.ink)
-                    Text(route)
-                        .font(Typeface.meta)
-                        .foregroundStyle(Theme.muted)
-                }
-                Text(detail)
-                    .font(Typeface.ui)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 620, alignment: .leading)
-            }
-            Spacer()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
+        Callout(
+            icon: "exclamationmark.triangle",
+            title: "Not wired",
+            code: route,
+            detail: detail
         )
     }
 }
@@ -106,27 +44,12 @@ private struct PanelCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(title)
-                    .font(Typeface.uiMedium)
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                if let trailing {
-                    Text(trailing)
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                }
+        Card {
+            CardHeader(title: title, trailing: trailing)
+            CardContent(spacing: 12) {
+                content()
             }
-            content()
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
     }
 }
 
@@ -158,7 +81,7 @@ struct BodyTabView: View {
             PanelCard(title: "Actuation", trailing: "fail-closed") {
                 VStack(spacing: 0) {
                     ActuationRow(pin: "RELAY 26", action: "Arm relay", risk: "high")
-                    Rectangle().fill(Theme.hairline).frame(height: 0.5)
+                    Separator()
                     ActuationRow(pin: "SERVO 18", action: "Set angle 12°", risk: "high")
                 }
                 Text("april/body/esp32.py is read-only by design. No GPIO write path exists, so these controls are disabled rather than pretending a gate exists.")
@@ -191,7 +114,7 @@ struct BodyTabView: View {
                             }
                             .padding(.vertical, 6)
                             if event.id != app.deviceEvents.suffix(8).last?.id {
-                                Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+                                Separator(color: Theme.hairline.opacity(0.6))
                             }
                         }
                     }
@@ -212,7 +135,7 @@ private struct DeviceCard: View {
     let device: ESP32DeviceNode
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Card {
             HStack(spacing: 6) {
                 StatusDot(color: device.online ? Theme.accent : Theme.muted, pulsing: device.online, size: 5)
                 Text(device.name)
@@ -220,12 +143,11 @@ private struct DeviceCard: View {
                 Text(device.online ? "online" : "offline")
                     .font(Typeface.micro)
                     .foregroundStyle(device.online ? Theme.accent : Theme.muted)
-                    .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Chip(
+                Badge(
                     text: "risk \(device.risk)",
-                    color: device.risk == "high" ? Theme.ink : Theme.muted
+                    variant: device.risk == "high" ? .outline : .muted
                 )
             }
 
@@ -235,24 +157,31 @@ private struct DeviceCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            HStack(spacing: 12) {
-                ForEach(device.metrics) { metric in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(metric.label.uppercased())
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.muted)
-                        Text(metric.value)
-                            .font(Typeface.metaMedium)
-                            .foregroundStyle(Theme.bodyText)
+            CardContent(spacing: 10) {
+                HStack(spacing: 12) {
+                    ForEach(device.metrics) { metric in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(metric.label.uppercased())
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                            Text(metric.value)
+                                .font(Typeface.metaMedium)
+                                .foregroundStyle(Theme.bodyText)
+                        }
                     }
+                    Spacer()
                 }
-                Spacer()
+
+                ChartContainer(
+                    title: "Telemetry",
+                    trailing: "recent samples",
+                    height: 40
+                ) {
+                    Sparkline(values: device.sparkline, filled: true)
+                }
             }
 
-            Sparkline(values: device.sparkline)
-                .frame(height: 32)
-
-            HStack {
+            CardFooter {
                 Button("Bind to prompt") { app.attachDevice(device) }
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
@@ -264,12 +193,6 @@ private struct DeviceCard: View {
                     .foregroundStyle(Theme.muted)
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
     }
 }
 
@@ -292,7 +215,7 @@ private struct ActuationRow: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
             Spacer()
-            Chip(text: "risk \(risk)", color: Theme.accent)
+            Badge(text: "risk \(risk)", variant: .primary)
             Text("disabled")
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
@@ -344,13 +267,15 @@ struct LearningTabView: View {
 
             PanelCard(title: "Learn targets", trailing: "APRIL_LEARN_TARGETS") {
                 if app.learnTargets.isEmpty {
-                    Text("Not exposed by /api/status. The runtime reads APRIL_LEARN_TARGETS at startup.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
+                    EmptyState(
+                        icon: "target",
+                        title: "No learn targets",
+                        detail: "Not exposed by /api/status. The runtime reads APRIL_LEARN_TARGETS at startup."
+                    )
                 } else {
                     HStack(spacing: 6) {
                         ForEach(app.learnTargets, id: \.self) { target in
-                            Chip(text: target, color: Theme.accent)
+                            Badge(text: target, variant: .primary)
                         }
                     }
                 }
@@ -358,10 +283,11 @@ struct LearningTabView: View {
 
             PanelCard(title: "Lessons", trailing: "\(app.lessons.count) on disk") {
                 if app.lessons.isEmpty {
-                    Text("No lessons loaded. Lessons are appended to runs/lessons.jsonl; reading them needs a GET /api/lessons route.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    EmptyState(
+                        icon: "graduationcap",
+                        title: "No lessons loaded",
+                        detail: "Lessons are appended to runs/lessons.jsonl; reading them needs a GET /api/lessons route."
+                    )
                 } else {
                     VStack(spacing: 0) {
                         ForEach(app.lessons) { lesson in
@@ -370,7 +296,7 @@ struct LearningTabView: View {
                                     Text(lesson.cue)
                                         .font(Typeface.metaMedium)
                                         .foregroundStyle(Theme.ink)
-                                    Chip(text: lesson.target, color: Theme.accent)
+                                    Badge(text: lesson.target, variant: .primary)
                                     Spacer()
                                     Text(String(format: "%.2f", lesson.score))
                                         .font(Typeface.meta)
@@ -388,7 +314,7 @@ struct LearningTabView: View {
                             }
                             .padding(.vertical, 8)
                             if lesson.id != app.lessons.last?.id {
-                                Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+                                Separator(color: Theme.hairline.opacity(0.6))
                             }
                         }
                     }
@@ -415,10 +341,7 @@ struct WorkflowsTabView: View {
             )
 
             if app.workflows.isEmpty {
-                Text("No workflows loaded.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .padding(.vertical, 8)
+                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
             } else {
                 ForEach(app.workflows) { workflow in
                     PanelCard(title: workflow.name, trailing: workflow.mode) {
@@ -451,7 +374,7 @@ struct WorkflowsTabView: View {
                                             Text(step.title)
                                                 .font(Typeface.uiMedium)
                                                 .foregroundStyle(Theme.ink)
-                                            Chip(text: step.kind, color: Theme.muted)
+                                            Badge(text: step.kind, variant: .muted)
                                         }
                                         Text(step.detail)
                                             .font(Typeface.meta)
@@ -508,9 +431,7 @@ struct ToolsTabView: View {
                 }
 
                 if app.mcpServers.isEmpty {
-                    Text("No servers registered.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
+                    EmptyState(icon: "server.rack", title: "No servers registered")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(app.mcpServers) { server in
@@ -522,9 +443,9 @@ struct ToolsTabView: View {
                                     Text(server.name)
                                         .font(Typeface.metaMedium)
                                         .foregroundStyle(Theme.ink)
-                                    Chip(text: server.transport, color: Theme.muted)
+                                    Badge(text: server.transport, variant: .muted)
                                     if !server.enabled {
-                                        Chip(text: "disabled", color: Theme.muted)
+                                        Badge(text: "disabled", variant: .muted)
                                     }
                                     Spacer()
                                     if app.runtime.isLive {
@@ -557,7 +478,7 @@ struct ToolsTabView: View {
                             }
                             .padding(.vertical, 7)
                             if server.id != app.mcpServers.last?.id {
-                                Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+                                Separator(color: Theme.hairline.opacity(0.6))
                             }
                         }
                     }
@@ -566,9 +487,7 @@ struct ToolsTabView: View {
 
             PanelCard(title: "Skills", trailing: "\(app.skills.count) loaded") {
                 if app.skills.isEmpty {
-                    Text("No skills discovered for the workspace.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
+                    EmptyState(icon: "book.closed", title: "No skills discovered")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(app.skills) { skill in
@@ -582,7 +501,7 @@ struct ToolsTabView: View {
                                         Text(skill.name)
                                             .font(Typeface.uiMedium)
                                             .foregroundStyle(Theme.ink)
-                                        Chip(text: skill.scope, color: Theme.muted)
+                                        Badge(text: skill.scope, variant: .muted)
                                     }
                                     Text(skill.description)
                                         .font(Typeface.micro)
@@ -616,20 +535,12 @@ struct ToolsTabView: View {
                 }
             }
 
-            PanelCard(title: "Workspace hooks", trailing: "load-time trust") {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.accent)
-                    Text("APRIL_TRUST_WORKSPACE_HOOKS=0 · workspace hooks are untrusted unless the env var is 1 when the hook set loads.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("There is no runtime toggle; changing trust requires a restart.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-            }
+            Callout(
+                icon: "lock.shield",
+                title: "Workspace hooks",
+                code: "load-time trust",
+                detail: "APRIL_TRUST_WORKSPACE_HOOKS=0 · workspace hooks are untrusted unless the env var is 1 when the hook set loads. There is no runtime toggle; changing trust requires a restart."
+            )
         }
     }
 
@@ -711,6 +622,16 @@ struct MemoryTabView: View {
                         .foregroundStyle(Theme.accent)
                 }
 
+                ChartContainer(
+                    title: "Profile",
+                    description: "0–100 per trait",
+                    height: 96
+                ) {
+                    BarChart(data: traits.map { trait in
+                        ChartDatum(label: trait.0, value: Double(app.ocean[keyPath: trait.1]))
+                    })
+                }
+
                 VStack(spacing: 8) {
                     ForEach(Array(traits.enumerated()), id: \.offset) { _, trait in
                         HStack(spacing: 10) {
@@ -756,10 +677,13 @@ struct MemoryTabView: View {
                 .fieldStyle()
 
                 if filteredPatterns.isEmpty {
-                    Text(app.patterns.isEmpty ? "No patterns recorded. Runtime never writes patterns; analyze_from_event_memory() is called outside a chat turn." : "No match.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    EmptyState(
+                        icon: "sparkle.magnifyingglass",
+                        title: app.patterns.isEmpty ? "No patterns recorded" : "No match",
+                        detail: app.patterns.isEmpty
+                            ? "Runtime never writes patterns; analyze_from_event_memory() is called outside a chat turn."
+                            : nil
+                    )
                 } else {
                     VStack(spacing: 0) {
                         ForEach(filteredPatterns) { pattern in
@@ -776,7 +700,7 @@ struct MemoryTabView: View {
                                 Text("×\(pattern.occurrences)")
                                     .font(Typeface.meta)
                                     .foregroundStyle(Theme.muted)
-                                Chip(text: pattern.status, color: statusColor(pattern.status))
+                                Badge(text: pattern.status, variant: statusVariant(pattern.status))
                                 if app.runtime.isLive {
                                     Menu {
                                         Button("Approve") { set(pattern, "approved") }
@@ -797,7 +721,7 @@ struct MemoryTabView: View {
                             .padding(.vertical, 7)
                             .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: pattern.status)
                             if pattern.id != filteredPatterns.last?.id {
-                                Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+                                Separator(color: Theme.hairline.opacity(0.6))
                             }
                         }
                     }
@@ -809,11 +733,10 @@ struct MemoryTabView: View {
         }
     }
 
-    private func statusColor(_ status: String) -> Color {
+    private func statusVariant(_ status: String) -> BadgeVariant {
         switch status {
-        case "approved": Theme.accent
-        case "rejected": Theme.accent
-        default: Theme.muted
+        case "approved", "rejected": .primary
+        default: .muted
         }
     }
 
@@ -833,12 +756,10 @@ struct MemoryTabView: View {
 
 struct CodeTabView: View {
     @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedPath = "firmware/node_arm/main.cpp"
     @State private var mode: CodeMode = .diff
     @State private var note = ""
     @State private var commentLine: Int?
-    @Namespace private var toggleNamespace
 
     private var selectedDiff: DiffFile? {
         app.diffs.first(where: { $0.path == selectedPath })
@@ -866,11 +787,7 @@ struct CodeTabView: View {
                     }
                     .padding(8)
                     .frame(width: 210, alignment: .topLeading)
-                    .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                            .strokeBorder(Theme.hairline, lineWidth: 0.75)
-                    )
+                    .cardSurface()
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -880,7 +797,7 @@ struct CodeTabView: View {
                                 .lineLimit(1)
                             Spacer()
                             if selectedDiff != nil {
-                                segmented
+                                Tabs(selection: $mode, options: [(.diff, "Diff"), (.source, "Source")])
                             }
                         }
 
@@ -898,37 +815,6 @@ struct CodeTabView: View {
         }
     }
 
-    private var segmented: some View {
-        HStack(spacing: 2) {
-            segment("Diff", value: .diff)
-            segment("Source", value: .source)
-        }
-        .padding(2)
-        .background(Capsule().fill(Theme.pill))
-    }
-
-    private func segment(_ title: String, value: CodeMode) -> some View {
-        Button {
-            withAnimation(Motion.enabled(Motion.fade, reduce: reduceMotion)) { mode = value }
-        } label: {
-            Text(title)
-                .font(Typeface.micro)
-                .foregroundStyle(mode == value ? Theme.ink : Theme.muted)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background {
-                    if mode == value {
-                        Capsule()
-                            .fill(Theme.card)
-                            .matchedGeometryEffect(id: "codeMode", in: toggleNamespace)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .focusRing()
-        .accessibilityAddTraits(mode == value ? .isSelected : [])
-    }
-
     private func diffView(_ diff: DiffFile) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -944,7 +830,7 @@ struct CodeTabView: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
 
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -964,11 +850,7 @@ struct CodeTabView: View {
             .frame(maxHeight: 400)
             .scrollIndicators(.hidden)
         }
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
+        .cardSurface()
     }
 
     private var sourceView: some View {
@@ -982,63 +864,47 @@ struct CodeTabView: View {
                 .padding(12)
         }
         .frame(maxHeight: 400)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
+        .cardSurface()
     }
 
     private var commentsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Review notes")
-                    .font(Typeface.uiMedium)
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                if let line = commentLine {
-                    Chip(text: "line \(line)", color: Theme.accent)
-                }
-                Text("local only")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
+        Card(padding: 12, spacing: 8) {
+            CardHeader(title: "Review notes", trailing: "local only")
+            if let line = commentLine {
+                Badge(text: "line \(line)", variant: .primary)
             }
-            if let comments = app.codeComments[selectedPath], !comments.isEmpty {
-                ForEach(comments, id: \.self) { comment in
-                    Text(comment)
-                        .font(Typeface.meta)
-                        .foregroundStyle(Theme.bodyText)
+            CardContent(spacing: 8) {
+                if let comments = app.codeComments[selectedPath], !comments.isEmpty {
+                    ForEach(comments, id: \.self) { comment in
+                        Text(comment)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                    }
                 }
-            }
-            HStack(spacing: 8) {
-                TextField("Note for this file…", text: $note)
-                    .textFieldStyle(.plain)
+                HStack(spacing: 8) {
+                    TextField("Note for this file…", text: $note)
+                        .textFieldStyle(.plain)
+                        .font(Typeface.micro)
+                        .accessibilityLabel("Review note")
+                        .fieldStyle()
+                    Button("Add") {
+                        let prefix = commentLine.map { "L\($0): " } ?? ""
+                        guard !note.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                        app.codeComments[selectedPath, default: []].append(prefix + note)
+                        note = ""
+                    }
                     .font(Typeface.micro)
-                    .accessibilityLabel("Review note")
-                    .fieldStyle()
-                Button("Add") {
-                    let prefix = commentLine.map { "L\($0): " } ?? ""
-                    guard !note.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                    app.codeComments[selectedPath, default: []].append(prefix + note)
-                    note = ""
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .focusRing()
+                    .disabled(note.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.accent)
-                .buttonStyle(.plain)
-                .focusRing()
-                .disabled(note.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
     }
 }
 
-private enum CodeMode { case diff, source }
+private enum CodeMode: Hashable { case diff, source }
 
 private struct FileNodeView: View {
     let file: WorkspaceFile

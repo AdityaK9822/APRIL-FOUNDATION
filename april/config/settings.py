@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -54,3 +55,28 @@ class Settings:
             "gemma4:31b-cloud": {"input": 0.0, "output": 0.0},
         }
         return known.get(self.model, {"input": 0.0, "output": 0.0})
+
+
+def write_env(updates: dict[str, str], path: str | Path = ".env") -> None:
+    """Rewrite only the given keys in the env file; comments and other lines stay."""
+    target = Path(path)
+    lines = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
+    written: set[str] = set()
+    out: list[str] = []
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if key in updates and not line.lstrip().startswith("#"):
+            out.append(_env_line(key, updates[key]))
+            written.add(key)
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in written:
+            out.append(_env_line(key, value))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
+
+
+def _env_line(key: str, value: str) -> str:
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'{key}="{escaped}"'

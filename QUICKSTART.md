@@ -10,20 +10,23 @@
 2. Verify the stack offline:
 
    ```bash
-   python3 -m april
+   .venv/bin/python -m april
    ```
 
 3. Run the Textual TUI:
 
    ```bash
-   python3 -m april.cli.main
+   .venv/bin/python -m april.cli.main
    ```
 
 4. Run the API (for an external client):
 
    ```bash
-   python3 -m april.cli.main --api
+   .venv/bin/python -m april.cli.main --api
    ```
+
+The TUI/API use the project venv (`textual`, `fastapi`, `uvicorn`); the
+self-check is stdlib-only and also runs under system `python3`.
 
 5. Run the tests:
 

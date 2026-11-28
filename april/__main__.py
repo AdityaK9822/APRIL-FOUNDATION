@@ -8,16 +8,24 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pty
+import select
 import sys
 import tempfile
 import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 from april.app import build
-from april.body import ESP32Devices, Device, FakeDevices
+from april.body import (
+    CompositeDevices,
+    ESP32Devices,
+    Device,
+    FakeDevices,
+    SerialDevices,
+)
 from april.config import Settings
 from april.events import EventBus, ErrorEvent, FileSink, LogEvent, Logger
 from april.learning import (
@@ -810,38 +818,117 @@ def _check_body() -> None:
         raise AssertionError("invalid risk accepted")
     except ValueError:
         pass
+    written = fake.write("esp", {"pin": 2, "state": "high"})
+    assert written.ok and written.data["last_command"]["pin"] == 2
 
     class TelemetryHandler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = json.dumps({"temperature": 22.0, "humidity": 40}).encode()
+        def _reply(self, payload):
+            body = json.dumps(payload).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
+        def do_GET(self):
+            self._reply(self.server.state)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            command = json.loads(self.rfile.read(length).decode())
+            pin = str(command.get("pin"))
+            state = command.get("state")
+            gpio = self.server.state["gpio"]
+            if state == "toggle":
+                state = "low" if gpio.get(pin) == "high" else "high"
+            gpio[pin] = state
+            self._reply(self.server.state)
+
         def log_message(self, *args):
             pass
 
     server = HTTPServer(("127.0.0.1", 0), TelemetryHandler)
+    server.state = {"temperature": 22.0, "humidity": 40, "gpio": {}}
     Thread(target=server.serve_forever, daemon=True).start()
     try:
+        url = f"http://127.0.0.1:{server.server_port}/"
         esp = ESP32Devices(
-            [
-                Device(
-                    id="esp32",
-                    name="ESP32",
-                    kind="esp32",
-                    address=f"http://127.0.0.1:{server.server_port}/",
-                )
-            ]
+            [Device(id="esp32", name="ESP32", kind="esp32", address=url)]
         )
         reading = esp.read("esp32")
         assert reading.ok and reading.data["temperature"] == 22.0
         assert not esp.read("missing").ok
+        assert not esp.write("missing", {}).ok
+        result = esp.write("esp32", {"pin": 2, "state": "toggle"})
+        assert result.ok and result.data["gpio"]["2"] == "high"
+        assert esp.read("esp32").data["gpio"]["2"] == "high"
+
+        hot = ESP32Devices(
+            [Device(id="hot", name="Hot", kind="esp32", risk="high", address=url)]
+        )
+        assert hot.read("hot").ok
+        denied = hot.write("hot", {"pin": 2, "state": "high"})
+        assert not denied.ok and "high-risk" in denied.error
+
+        body = CompositeDevices([fake, esp])
+        assert len(body.devices()) == 2
+        assert body.read("esp32").ok and body.read("esp").ok
+        assert not body.write("missing", {}).ok
     finally:
         server.shutdown()
+
+    master, slave = pty.openpty()
+    stop = Event()
+
+    def _fake_serial_device():
+        buffer = b""
+        while not stop.is_set():
+            if not select.select([master], [], [], 0.1)[0]:
+                continue
+            try:
+                buffer += os.read(master, 4096)
+            except OSError:
+                break
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                try:
+                    command = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                reply = json.dumps({"gpio": {"2": "high"}, "echo": command}).encode()
+                os.write(master, reply + b"\n")
+
+    reader = Thread(target=_fake_serial_device, daemon=True)
+    reader.start()
+    try:
+        serial = SerialDevices(
+            [Device(id="s1", name="S1", kind="serial", address=os.ttyname(slave))],
+            timeout=2.0,
+        )
+        reading = serial.read("s1")
+        assert reading.ok and reading.data["gpio"]["2"] == "high"
+        assert serial.read("s1").data["echo"]["cmd"] == "status"
+        result = serial.write("s1", {"pin": 3, "state": "toggle"})
+        assert result.ok and result.data["echo"]["pin"] == 3
+        assert not serial.write("missing", {}).ok
+    finally:
+        stop.set()
+        reader.join(timeout=1.0)
+        os.close(master)
+        os.close(slave)
     print("ok: body telemetry")
+
+    builtin = BuiltinSource(devices=fake)
+    names = {schema.name for schema in builtin.schemas()}
+    assert {"body_read", "body_write"} <= names
+    listing = builtin.dispatch("body_read", {})
+    assert listing.ok and "esp" in listing.content
+    assert builtin.dispatch("body_read", {"device_id": "esp"}).ok
+    result = builtin.dispatch("body_write", {"device_id": "esp", "command": {"pin": 2}})
+    assert result.ok and "last_command" in result.content
+    assert not builtin.dispatch("body_write", {"command": {"pin": 2}}).ok
+    assert not builtin.dispatch("body_write", {"device_id": "esp"}).ok
+    print("ok: body actuation")
 
 
 def _check_runtime() -> None:
@@ -870,6 +957,10 @@ def _check_runtime() -> None:
         assert base_model.requests[0].messages[0]["content"].startswith("BASE")
         assert len(memory.history("s1")) == 2
         assert any(event.event_type == "message.done" for event in bus.get_history())
+        assert [event.payload.status for event in bus.get_history("status")] == [
+            "recall",
+            "model",
+        ]
 
         usage_model = FakeModel(
             [

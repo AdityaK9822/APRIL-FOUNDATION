@@ -23,13 +23,35 @@ def event_to_dict(event) -> dict:
     }
 
 
-def session_payload(session_id: str, history: list[dict]) -> dict:
+def session_payload(session_id: str, history: list[dict], metadata: dict | None = None) -> dict:
+    meta = metadata or {}
     return {
         "session_id": session_id,
+        "title": meta.get("title") or "",
+        "pinned": bool(meta.get("pinned")),
+        "archived": bool(meta.get("archived")),
         "messages": [
-            {"role": row.get("role"), "content": row.get("content")}
+            {
+                "role": row.get("role"),
+                "content": row.get("content"),
+                "created_at": row.get("timestamp") or row.get("created_at"),
+            }
             for row in history
         ],
+    }
+
+
+def session_summary(row: dict) -> dict:
+    """One list row: session stats flattened over its metadata."""
+    metadata = row.get("metadata") or {}
+    return {
+        "id": row.get("id", ""),
+        "created_at": row.get("created_at") or "",
+        "last_message_at": row.get("last_message_at") or row.get("created_at") or "",
+        "message_count": row.get("message_count") or 0,
+        "title": metadata.get("title") or "",
+        "pinned": bool(metadata.get("pinned")),
+        "archived": bool(metadata.get("archived")),
     }
 
 

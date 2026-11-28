@@ -129,12 +129,22 @@ class SQLiteMemory:
             self._conn.commit()
             return cursor.lastrowid
 
-    def history(self, session_id: str, limit: int = 50) -> list[dict]:
-        rows = self._fetchall(
-            "SELECT * FROM conversations WHERE session_id = ? "
-            "ORDER BY id DESC LIMIT ?",
-            (session_id, limit),
-        )
+    def history(
+        self, session_id: str, limit: int = 50, before_id: int | None = None
+    ) -> list[dict]:
+        """Newest `limit` turns, oldest first; `before_id` pages backwards."""
+        if before_id:
+            rows = self._fetchall(
+                "SELECT * FROM conversations WHERE session_id = ? AND id < ? "
+                "ORDER BY id DESC LIMIT ?",
+                (session_id, int(before_id), limit),
+            )
+        else:
+            rows = self._fetchall(
+                "SELECT * FROM conversations WHERE session_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (session_id, limit),
+            )
         return [dict(row) for row in reversed(rows)]
 
     def unprocessed(self, session_id: str | None = None) -> list[dict]:
@@ -225,7 +235,7 @@ class SQLiteMemory:
             message_count=data.get("message_count") or 0,
         )
 
-    def sessions(self, limit: int = 100) -> list[dict]:
+    def sessions(self, limit: int = 100, include_archived: bool = False) -> list[dict]:
         rows = self._fetchall(
             "SELECT s.id, s.created_at, s.metadata, "
             "MIN(c.timestamp) AS first_message_at, "
@@ -244,7 +254,54 @@ class SQLiteMemory:
             except (json.JSONDecodeError, TypeError):
                 item["metadata"] = {}
             out.append(item)
+        # Filtered in Python: metadata is JSON, so archived rows cannot be
+        # excluded in SQL without json_extract. Ceiling: promote `archived` to a
+        # column if a profile holds thousands of sessions.
+        if not include_archived:
+            out = [item for item in out if not item["metadata"].get("archived")]
         return out
+
+    def ensure_session(self, session_id: str) -> None:
+        self._execute(
+            "INSERT OR IGNORE INTO sessions (id, metadata) VALUES (?, '{}')",
+            (session_id,),
+        )
+
+    def update_session_metadata(self, session_id: str, patch: dict) -> dict | None:
+        """Merge `patch` into a session's metadata; None when the row is gone."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT metadata FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                metadata = json.loads(row["metadata"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                metadata = {}
+            metadata.update(patch)
+            self._conn.execute(
+                "UPDATE sessions SET metadata = ? WHERE id = ?",
+                (json.dumps(metadata, ensure_ascii=False), session_id),
+            )
+            self._conn.commit()
+            return metadata
+
+    def delete_session(self, session_id: str) -> tuple[int, int]:
+        """Drop a session and its transcript in one transaction.
+
+        Structured memories survive: they are cross-session knowledge, not
+        transcript, and `memory.session_id` is provenance only.
+        """
+        with self._lock:
+            messages = self._conn.execute(
+                "DELETE FROM conversations WHERE session_id = ?", (session_id,)
+            ).rowcount
+            sessions = self._conn.execute(
+                "DELETE FROM sessions WHERE id = ?", (session_id,)
+            ).rowcount
+            self._conn.commit()
+            return messages, sessions
 
     def _to_memory(self, row: sqlite3.Row) -> Memory:
         data = dict(row)

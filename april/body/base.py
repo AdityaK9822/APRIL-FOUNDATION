@@ -1,4 +1,4 @@
-"""The body seam: named devices and a read-only telemetry contract."""
+"""The body seam: named devices and a read/actuate telemetry contract."""
 
 from __future__ import annotations
 
@@ -34,3 +34,12 @@ class DeviceSource(Protocol):
     def devices(self) -> list[Device]: ...
 
     def read(self, device_id: str) -> Telemetry: ...
+
+    def write(self, device_id: str, command: dict) -> Telemetry: ...
+
+
+def actuation_denied(device: Device) -> str:
+    """The one hard gate: a high-risk limb never acts on a bare command."""
+    if device.risk == "high":
+        return "high-risk device: actuation requires explicit user approval"
+    return ""

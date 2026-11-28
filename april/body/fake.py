@@ -20,3 +20,9 @@ class FakeDevices:
         if device_id not in self._data:
             return Telemetry(device_id=device_id, ok=False, error="unknown device")
         return Telemetry(device_id=device_id, ok=True, data=dict(self._data[device_id]))
+
+    def write(self, device_id: str, command: dict) -> Telemetry:
+        if device_id not in self._data:
+            return Telemetry(device_id=device_id, ok=False, error="unknown device")
+        self._data[device_id]["last_command"] = dict(command)
+        return Telemetry(device_id=device_id, ok=True, data=dict(self._data[device_id]))

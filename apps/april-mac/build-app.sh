@@ -38,13 +38,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AprilDesktop"
 cp Info.plist "$APP/Contents/Info.plist"
 
-# The icon is drawn as vector (Resources/icon.svg) and re-rendered into the bundle
-# so the .app can never show a stale mark. Without rsvg-convert the committed
-# .icns is copied instead.
-if command -v rsvg-convert >/dev/null; then
+# The icon is raster art (Resources/logo.png, rendered from Resources/logo.html
+# by headless Chrome) scaled into the bundle so the .app can never show a stale
+# mark. Without sips the committed .icns is copied instead.
+if command -v sips >/dev/null; then
   SET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$SET"
   for s in 16 32 64 128 256 512 1024; do
-    rsvg-convert -w "$s" -h "$s" Resources/icon.svg -o "$SET/r$s.png"
+    sips -z "$s" "$s" Resources/logo.png --out "$SET/r$s.png" >/dev/null
   done
   cp "$SET/r16.png"   "$SET/icon_16x16.png"
   cp "$SET/r32.png"   "$SET/icon_16x16@2x.png"
@@ -60,6 +60,8 @@ if command -v rsvg-convert >/dev/null; then
 else
   cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
+# In-app mark, loaded by LogoMark from the bundle at runtime.
+cp Resources/logo-mark.png "$APP/Contents/Resources/logo-mark.png"
 
 # Ad-hoc signature gives the app a stable identity for the global hotkey and
 # keeps Gatekeeper quiet for a locally built executable.

@@ -53,11 +53,11 @@ struct TopDockBarView: View {
                 }
 
                 ChromeIconButton(
-                    system: "chart.bar.xaxis",
-                    help: "Turn inspector",
-                    active: app.inspectorOpen
+                    system: "info.circle",
+                    help: "Live logs  ⌘I",
+                    active: app.logsOpen
                 ) {
-                    withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.inspectorOpen.toggle() }
+                    withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.logsOpen.toggle() }
                 }
             }
         }
@@ -66,7 +66,7 @@ struct TopDockBarView: View {
         .frame(height: 52)
         .background(Theme.sidebar)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
         }
         .background(
             GeometryReader { proxy in

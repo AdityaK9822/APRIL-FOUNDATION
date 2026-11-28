@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .body.esp32 import ESP32Devices
+from .body import CompositeDevices, ESP32Devices, SerialDevices
 from .config import Settings
 from .events import EventBus, FileSink
 from .learning.engine import Engine
@@ -36,13 +36,15 @@ def build(
     else:
         model = OpenAIModel(settings.api_key, settings.api_base_url)
     memory = SQLiteMemory(memory_db_path or settings.memory_db_path)
+    memory.ensure_session("default")
     persona = resolve(settings.persona or "april", FileProfiles(profiles_dir))
 
     skills = SkillsSource(SkillLoader(workspace=workspace_path))
     mcp = McpSource(McpRegistry())
     if start_mcp:
         mcp.start()
-    tools = Toolset([BuiltinSource(workspace_path), skills, mcp])
+    devices = CompositeDevices([ESP32Devices(), SerialDevices()])
+    tools = Toolset([BuiltinSource(workspace_path, devices), skills, mcp])
 
     events = EventBus()
     if audit_dir:
@@ -95,7 +97,7 @@ def build(
         persona,
         tools,
         events,
-        ESP32Devices(),
+        devices,
         engines,
         learn_targets=settings.learn_targets,
         extractor=extractor,

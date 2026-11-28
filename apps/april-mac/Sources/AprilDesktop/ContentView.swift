@@ -21,28 +21,27 @@ struct ContentView: View {
                     workspace
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
+
+                    if app.logsOpen {
+                        LiveLogSidebar()
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .zIndex(1)
+                    }
                 }
             }
 
-            if app.tab != .body && app.showLiveDevices && !app.inspectorOpen {
+            if app.tab != .body && app.showLiveDevices && !app.logsOpen {
                 LiveDevicesFloatingWidget()
                     .padding(.top, 66)
                     .padding(.trailing, 18)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
             }
 
-            if app.inspectorOpen {
-                TurnInspectorPanel()
-                    .padding(.top, 64)
-                    .padding(.trailing, 16)
-                    .transition(.opacity.combined(with: .offset(y: -8)))
-            }
-
             if app.paletteOpen {
                 PaletteOverlay()
             }
         }
-        .animation(Motion.enabled(Motion.overlay, reduce: reduceMotion), value: app.inspectorOpen)
+        .animation(Motion.enabled(Motion.layout, reduce: reduceMotion), value: app.logsOpen)
         .background(Theme.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $app.configOpen) {

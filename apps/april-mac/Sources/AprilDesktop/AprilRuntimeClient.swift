@@ -9,7 +9,7 @@ struct SSEMessage {
 
 enum ChatStreamEvent {
     case started
-    case reasoning(ReasoningSummary)
+    case phase(String)
     case delta(String)
     case activity(ToolActivity)
     case activityUpdate(UUID, ToolStatus, String)
@@ -40,6 +40,8 @@ struct LiveSessionRow {
     var date: Date
     var messageCount: Int
     var title: String?
+    var pinned: Bool = false
+    var archived: Bool = false
 }
 
 private struct SessionsEnvelope: Decodable {
@@ -49,7 +51,11 @@ private struct SessionsEnvelope: Decodable {
 private struct SessionRow: Decodable {
     let id: String
     let created_at: String?
+    let last_message_at: String?
     let message_count: Int?
+    let title: String?
+    let pinned: Bool?
+    let archived: Bool?
 }
 
 private struct SessionPayload: Decodable {
@@ -60,6 +66,7 @@ private struct SessionPayload: Decodable {
 private struct MessageRow: Decodable {
     let role: String
     let content: String
+    let created_at: String?
 }
 
 private struct SessionCreated: Decodable {
@@ -120,6 +127,22 @@ private struct PatternRow: Decodable {
     let created_at: String?
 }
 
+private struct LLMSettingsRow: Decodable {
+    let provider: String?
+    let base_url: String?
+    let model: String?
+    let key_set: Bool?
+
+    var settings: LLMSettings {
+        LLMSettings(
+            provider: provider ?? "openai",
+            baseURL: base_url ?? "",
+            model: model ?? "",
+            keySet: key_set ?? false
+        )
+    }
+}
+
 // MARK: - Client
 
 /// Talks to the FastAPI front door when it is up; otherwise the caller uses
@@ -159,7 +182,7 @@ final class AprilRuntimeClient {
 
     // MARK: Chat
 
-    func chat(prompt: String, sessionID: String) -> AsyncStream<ChatStreamEvent> {
+    func chat(prompt: String, sessionID: String, think: Bool) -> AsyncStream<ChatStreamEvent> {
         AsyncStream { continuation in
             let task = Task { @MainActor [weak self] in
                 guard let self else {
@@ -168,7 +191,7 @@ final class AprilRuntimeClient {
                 }
                 do {
                     let body = try JSONSerialization.data(
-                        withJSONObject: ["message": prompt, "session_id": sessionID]
+                        withJSONObject: ["message": prompt, "session_id": sessionID, "think": think]
                     )
                     for try await message in self.sse(path: "/api/chat", method: "POST", body: body) {
                         switch message.event {
@@ -225,15 +248,31 @@ final class AprilRuntimeClient {
     // MARK: Sessions
 
     func fetchSessions() async throws -> [LiveSessionRow] {
-        let envelope: SessionsEnvelope = try await get("/api/sessions?limit=100")
+        let envelope: SessionsEnvelope = try await get("/api/sessions?limit=100&include_archived=true")
         return envelope.sessions.map {
             LiveSessionRow(
                 id: $0.id,
-                date: Self.date($0.created_at),
+                date: Self.date($0.last_message_at ?? $0.created_at),
                 messageCount: $0.message_count ?? 0,
-                title: nil
+                title: $0.title.flatMap { $0.isEmpty ? nil : $0 },
+                pinned: $0.pinned ?? false,
+                archived: $0.archived ?? false
             )
         }
+    }
+
+    func updateSession(id: String, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let title { body["title"] = title }
+        if let pinned { body["pinned"] = pinned }
+        if let archived { body["archived"] = archived }
+        guard !body.isEmpty else { return }
+        let data = try JSONSerialization.data(withJSONObject: body)
+        try await request(path: "/api/session/\(id)", method: "PATCH", body: data)
+    }
+
+    func deleteSession(id: String) async throws {
+        try await request(path: "/api/session/\(id)", method: "DELETE", body: nil)
     }
 
     func fetchCurrentSession() async throws -> (id: String, messages: [ChatMessage]) {
@@ -252,7 +291,10 @@ final class AprilRuntimeClient {
     }
 
     func restore(id: String) async throws {
-        let _: [String: String] = try await post("/api/session/restore", json: ["session_id": id])
+        // No decode: the body carries a `message_count` int, and a strict
+        // `[String: String]` decode here silently broke every session click.
+        let data = try JSONSerialization.data(withJSONObject: ["session_id": id])
+        try await request(path: "/api/session/restore", method: "POST", body: data)
     }
 
     // MARK: Runtime read-outs
@@ -335,6 +377,25 @@ final class AprilRuntimeClient {
         _ = try await request(path: "/api/patterns/\(id)/status", method: "PATCH", body: body)
     }
 
+    // MARK: LLM provider
+
+    func fetchLLMSettings() async throws -> LLMSettings {
+        let row: LLMSettingsRow = try await get("/api/settings/llm")
+        return row.settings
+    }
+
+    func updateLLMSettings(
+        provider: String, baseURL: String, model: String, apiKey: String
+    ) async throws -> LLMSettings {
+        var payload: [String: Any] = [
+            "provider": provider, "base_url": baseURL, "model": model,
+        ]
+        if !apiKey.isEmpty { payload["api_key"] = apiKey }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let (data, _) = try await request(path: "/api/settings/llm", method: "PUT", body: body)
+        return try decoder.decode(LLMSettingsRow.self, from: data).settings
+    }
+
     // MARK: Demo stream
 
     func demoChat(prompt: String) -> AsyncStream<ChatStreamEvent> {
@@ -342,15 +403,17 @@ final class AprilRuntimeClient {
             let task = Task { @MainActor in
                 let turn = MockData.reply(for: prompt)
                 continuation.yield(.started)
+                continuation.yield(.phase("Connecting to the runtime"))
                 try? await Task.sleep(nanoseconds: 260_000_000)
-                if let reasoning = turn.reasoning {
-                    continuation.yield(.reasoning(reasoning))
-                }
-                for activity in turn.activities {
+                for (index, activity) in turn.activities.enumerated() {
                     var running = activity
                     running.status = .running
+                    continuation.yield(.phase("Running \(activity.name)"))
                     continuation.yield(.activity(running))
                     try? await Task.sleep(nanoseconds: 240_000_000)
+                    if index == 0 {
+                        continuation.yield(.phase("Reading the tool result"))
+                    }
                 }
                 var cursor = turn.text.startIndex
                 while cursor < turn.text.endIndex {
@@ -404,24 +467,44 @@ final class AprilRuntimeClient {
                         throw RuntimeClientError.http(http.statusCode, path)
                     }
 
+                    // `AsyncBytes.lines` drops the blank line that terminates an
+                    // SSE frame, so read bytes and split on newlines ourselves.
                     var event = "message"
                     var data: [String] = []
-                    for try await line in bytes.lines {
-                        if Task.isCancelled { break }
+                    var buffer: [UInt8] = []
+                    func handle(_ rawLine: [UInt8]) {
+                        var bytes = rawLine
+                        if bytes.last == 0x0D { bytes.removeLast() }
+                        let line = String(decoding: bytes, as: UTF8.self)
                         if line.isEmpty {
                             if !data.isEmpty {
-                                continuation.yield(SSEMessage(event: event, data: data.joined(separator: "\n")))
+                                continuation.yield(
+                                    SSEMessage(event: event, data: data.joined(separator: "\n"))
+                                )
                             }
                             event = "message"
                             data = []
-                            continue
-                        }
-                        if line.hasPrefix(":") { continue }
-                        if line.hasPrefix("event:") {
+                        } else if line.hasPrefix(":") {
+                            return
+                        } else if line.hasPrefix("event:") {
                             event = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
                         } else if line.hasPrefix("data:") {
                             data.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces))
                         }
+                    }
+
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        if byte == 0x0A {
+                            handle(buffer)
+                            buffer.removeAll(keepingCapacity: true)
+                        } else {
+                            buffer.append(byte)
+                        }
+                    }
+                    if !buffer.isEmpty { handle(buffer) }
+                    if !data.isEmpty {
+                        continuation.yield(SSEMessage(event: event, data: data.joined(separator: "\n")))
                     }
                     continuation.finish()
                 } catch {
@@ -484,7 +567,8 @@ final class AprilRuntimeClient {
         rows.map { row in
             ChatMessage(
                 role: row.role == "user" ? .user : .assistant,
-                text: row.content
+                text: row.content,
+                date: Self.date(row.created_at)
             )
         }
     }
@@ -499,11 +583,15 @@ final class AprilRuntimeClient {
 
     private static func date(_ value: String?) -> Date {
         guard let value, !value.isEmpty else { return Date() }
-        let iso = ISO8601DateFormatter()
-        if let date = iso.date(from: value) { return date }
+        if let date = ISO8601DateFormatter().date(from: value) { return date }
+        // SQLite writes `yyyy-MM-dd HH:mm:ss`; Python writes `…T…` with up to six
+        // fractional digits. Try both before falling back to now.
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter.date(from: value) ?? Date()
+        for format in ["yyyy-MM-dd'T'HH:mm:ss.SSSSSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: value) { return date }
+        }
+        return Date()
     }
 }

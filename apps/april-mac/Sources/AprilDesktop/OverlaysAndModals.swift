@@ -6,12 +6,10 @@ import SwiftUI
 
 struct PaletteOverlay: View {
     @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var filter: PaletteFilter = .all
     @State private var hoveringItem: PaletteItem.ID?
     @FocusState private var focused: Bool
-    @Namespace private var filterNamespace
 
     private var results: [PaletteItem] {
         app.paletteItems
@@ -49,36 +47,19 @@ struct PaletteOverlay: View {
                 .padding(.horizontal, 16)
                 .frame(height: 56)
 
-                Rectangle().fill(Theme.hairline).frame(height: 0.5)
+                Separator()
 
-                HStack(spacing: 2) {
-                    ForEach(PaletteFilter.allCases) { item in
-                        Button {
-                            withAnimation(Motion.enabled(Motion.fade, reduce: reduceMotion)) { filter = item }
-                        } label: {
-                            Text(item.rawValue)
-                                .font(Typeface.micro)
-                                .foregroundStyle(filter == item ? Theme.ink : Theme.muted)
-                                .padding(.horizontal, 10)
-                                .frame(height: 26)
-                                .background {
-                                    if filter == item {
-                                        Capsule()
-                                            .fill(Theme.hover)
-                                            .matchedGeometryEffect(id: "paletteFilter", in: filterNamespace)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .focusRing()
-                        .accessibilityAddTraits(filter == item ? .isSelected : [])
-                    }
+                HStack {
+                    Tabs(
+                        selection: $filter,
+                        options: PaletteFilter.allCases.map { ($0, $0.rawValue) }
+                    )
                     Spacer()
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
 
-                Rectangle().fill(Theme.hairline).frame(height: 0.5)
+                Separator()
 
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -130,14 +111,7 @@ struct PaletteOverlay: View {
                 .scrollIndicators(.hidden)
             }
             .frame(width: 640)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                    .fill(Theme.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.75)
-            )
+            .cardSurface(radius: Radius.lg)
             .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             .accessibilityAddTraits(.isModal)
             .onAppear { focused = true }
@@ -170,201 +144,468 @@ struct PaletteOverlay: View {
     }
 }
 
-// MARK: - Turn inspector
-
-struct TurnInspectorPanel: View {
-    @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var toolCalls: Int {
-        app.messages.reduce(0) { $0 + $1.activities.count }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Turn inspector")
-                    .font(Typeface.uiMedium)
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                ChromeIconButton(system: "xmark", size: 24) {
-                    withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.inspectorOpen = false }
-                }
-            }
-
-            VStack(spacing: 7) {
-                row("runtime", app.runtime.label)
-                row("session", app.sessionID)
-                row("messages", "\(app.messages.count)")
-                row("tool calls", "\(toolCalls)")
-                row("tokens", "\(app.usage.total)")
-                row("calls", "\(app.usage.calls)")
-                row("cost", String(format: "$%.4f", app.usage.cost))
-                row("persona", app.runtime.isLive ? "read-only · profile file" : "APRIL · temp 0.69")
-            }
-
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
-
-            MicroLabel(text: "Recent events")
-            if app.deviceEvents.isEmpty {
-                Text("Nothing on the bus yet.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-            } else {
-                ForEach(Array(app.deviceEvents.suffix(4).reversed())) { event in
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(event.type)
-                            .font(Typeface.meta)
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 52, alignment: .leading)
-                        Text(event.message)
-                            .font(Typeface.meta)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(2)
-                    }
-                }
-            }
-
-            Text(app.runtime.isLive
-                 ? "Usage from /api/tokens. Persona rules are not exposed by the API."
-                 : "Demo values. Connect the FastAPI front door for live usage.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(width: 340)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.75)
-        )
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-            Spacer()
-            Text(value)
-                .font(Typeface.meta)
-                .foregroundStyle(Theme.bodyText)
-                .lineLimit(1)
-        }
-    }
-}
-
 // MARK: - Settings
 
 struct ConfigSheet: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var portText = ""
+    @State private var provider = "openrouter"
+    @State private var baseURL = ""
+    @State private var model = ""
+    @State private var apiKey = ""
+    @State private var saveNote: String?
+    @State private var saving = false
+
+    private let providers = [
+        ProviderOption(id: "openrouter", name: "OpenRouter", host: "openrouter.ai", icon: "network"),
+        ProviderOption(id: "ollama", name: "Ollama", host: "localhost:11434", icon: "desktopcomputer"),
+        ProviderOption(id: "openai", name: "OpenAI", host: "api.openai.com", icon: "sparkles"),
+        ProviderOption(id: "custom", name: "Custom", host: "custom endpoint", icon: "slider.horizontal.3"),
+    ]
+
+    private var dirty: Bool {
+        provider != presetName(app.llm)
+            || baseURL != app.llm.baseURL
+            || model != app.llm.model
+            || !apiKey.isEmpty
+    }
+
+    private var urlValid: Bool {
+        baseURL.hasPrefix("http://") || baseURL.hasPrefix("https://")
+    }
+
+    private var canSave: Bool {
+        app.runtime.isLive
+            && dirty
+            && urlValid
+            && !model.trimmingCharacters(in: .whitespaces).isEmpty
+            && !saving
+    }
+
+    private var validPort: Bool {
+        guard let port = Int(portText) else { return false }
+        return (1...65535).contains(port)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Runtime bridge")
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    runtimeCard
+                    providerCard
+                    appearanceCard
+                    privacyNote
+                }
+                .padding(24)
+            }
+            .scrollIndicators(.hidden)
+            footer
+        }
+        .frame(width: 620, height: 690)
+        .background(Theme.canvas)
+        .onAppear {
+            portText = String(app.client.port)
+            baseURL = app.llm.baseURL
+            model = app.llm.model
+            provider = presetName(app.llm)
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Settings")
                     .font(Typeface.assistantHeading)
                     .foregroundStyle(Theme.ink)
-                Spacer()
-                Chip(
-                    text: app.runtime.isLive ? "LIVE" : "DEMO",
-                    color: app.runtime.isLive ? Theme.accent : Theme.muted
-                )
+                Text("Runtime bridge, model provider, appearance")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
             }
+            Spacer()
+            HStack(spacing: 6) {
+                StatusDot(
+                    color: app.runtime.isLive ? Theme.accent : Theme.muted,
+                    pulsing: app.runtime.isLive
+                )
+                Text(app.runtime.isLive ? "Live" : "Demo")
+                    .font(Typeface.micro)
+                    .foregroundStyle(app.runtime.isLive ? Theme.accent : Theme.muted)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Capsule().fill(Theme.pill))
+            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.5))
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 16)
+        .hairlineBottom()
+    }
 
-            VStack(alignment: .leading, spacing: 6) {
-                MicroLabel(text: "FastAPI endpoint")
+    // MARK: Runtime
+
+    private var runtimeCard: some View {
+        SettingsCard(
+            title: "Runtime bridge",
+            description: "The app probes /healthz on launch and after Reconnect. It never starts the server itself."
+        ) {
+            SettingsField(label: "FastAPI port") {
                 HStack(spacing: 8) {
-                    Text("127.0.0.1 :")
-                        .font(Typeface.mono)
-                        .foregroundStyle(Theme.muted)
-                    TextField("8000", text: $portText)
-                        .textFieldStyle(.plain)
-                        .font(Typeface.mono)
-                        .accessibilityLabel("API port")
-                        .frame(width: 70)
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background(Capsule().fill(Theme.pill))
-                        .overlay(Capsule().strokeBorder(Theme.inputBorder, lineWidth: 1))
-                    AprilButton(variant: .link, size: .sm, title: "Reconnect") {
-                        if let port = Int(portText), (1...65535).contains(port) {
-                            app.client.port = port
-                            app.endpoint = "127.0.0.1:\(port)"
-                            dismiss()
-                            Task { await app.reconnect() }
-                        }
+                    HStack(spacing: 0) {
+                        Text("127.0.0.1:")
+                            .font(Typeface.mono)
+                            .foregroundStyle(Theme.muted)
+                            .padding(.leading, 12)
+                        TextField("8000", text: $portText)
+                            .textFieldStyle(.plain)
+                            .font(Typeface.mono)
+                            .foregroundStyle(Theme.ink)
+                            .accessibilityLabel("API port")
+                            .padding(.horizontal, 6)
+                    }
+                    .fieldStyle()
+                    .frame(width: 178)
+                    AprilButton(
+                        variant: .outline,
+                        size: .md,
+                        title: "Reconnect",
+                        isDisabled: !validPort
+                    ) {
+                        guard let port = Int(portText), (1...65535).contains(port) else { return }
+                        app.client.port = port
+                        app.endpoint = "127.0.0.1:\(port)"
+                        Task { await app.reconnect() }
                     }
                     Spacer()
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                MicroLabel(text: "Start the front door")
-                HStack {
+            SettingsField(
+                label: "Start the front door",
+                hint: "Run from the repo root, then hit Reconnect."
+            ) {
+                HStack(spacing: 10) {
                     Text("python3 -m april.cli.main --api")
                         .font(Typeface.mono)
                         .foregroundStyle(Theme.bodyText)
                         .textSelection(.enabled)
                     Spacer()
-                    AprilButton(variant: .link, size: .sm, title: "Copy") {
+                    Button {
                         app.copy("python3 -m april.cli.main --api")
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(TactileButtonStyle())
+                    .focusRing()
+                    .help("Copy command")
+                    .accessibilityLabel("Copy start command")
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Theme.pill))
-                Text("Run it from the repo root. The app probes /healthz on launch and after Reconnect; it never starts the server itself.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                MicroLabel(text: "Appearance")
-                Picker(
-                    "",
-                    selection: Binding(
-                        get: { app.themeMode },
-                        set: { app.setTheme($0) }
-                    )
-                ) {
-                    ForEach(ThemeMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
-                .accessibilityLabel("Appearance")
-            }
-
-            HStack(spacing: 6) {
-                Image(systemName: "lock")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
-                Text("The app never reads .env and never displays OPENAI_API_KEY. Model and key stay with the Python runtime.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
+                .padding(.horizontal, 12)
+                .frame(height: Control.md)
+                .cardSurface(fill: Theme.pill)
             }
         }
-        .padding(24)
-        .frame(width: 560, height: 460)
-        .background(Theme.canvas)
-        .onAppear { portText = String(app.client.port) }
+    }
+
+    // MARK: Provider
+
+    private var providerCard: some View {
+        SettingsCard(
+            title: "Model provider",
+            description: "Saved to .env and swapped in place. The next message uses it — no restart."
+        ) {
+            MicroLabel(text: "Provider")
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10),
+                ],
+                spacing: 10
+            ) {
+                ForEach(providers) { option in
+                    ProviderTile(option: option, selected: provider == option.id) {
+                        provider = option.id
+                        applyPreset(option.id)
+                        saveNote = nil
+                    }
+                }
+            }
+            .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: provider)
+
+            SettingsField(
+                label: "Base URL",
+                hint: urlValid ? nil : "Must start with http:// or https://."
+            ) {
+                TextField("https://openrouter.ai/api/v1", text: $baseURL)
+                    .textFieldStyle(.plain)
+                    .font(Typeface.mono)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Provider base URL")
+                    .fieldStyle()
+            }
+
+            SettingsField(label: "Model", hint: "The model id the provider expects.") {
+                TextField("provider/model-id", text: $model)
+                    .textFieldStyle(.plain)
+                    .font(Typeface.mono)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Model")
+                    .fieldStyle()
+            }
+
+            SettingsField(
+                label: "API key",
+                hint: app.llm.keySet
+                    ? "A key is stored. Leave this blank to keep it."
+                    : "Stored in .env; never shown again."
+            ) {
+                HStack(spacing: 8) {
+                    SecureField("sk-…", text: $apiKey)
+                        .textFieldStyle(.plain)
+                        .font(Typeface.mono)
+                        .foregroundStyle(Theme.ink)
+                        .accessibilityLabel("API key")
+                        .fieldStyle()
+                    if app.llm.keySet {
+                        Badge(text: "key set", variant: .primary)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                AprilButton(
+                    variant: .primary,
+                    size: .md,
+                    title: saving ? "Saving…" : "Save provider",
+                    isDisabled: !canSave
+                ) {
+                    save()
+                }
+                if let saveNote, saveNote.hasPrefix("Could not") {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(saveNote)
+                            .font(Typeface.micro)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(Theme.bodyText)
+                } else if dirty {
+                    Text("Unsaved changes")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                } else if let saveNote {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(saveNote)
+                            .font(Typeface.micro)
+                    }
+                    .foregroundStyle(Theme.bodyText)
+                }
+                Spacer()
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: Appearance
+
+    private var appearanceCard: some View {
+        SettingsCard(
+            title: "Appearance",
+            description: "Applies immediately and persists across launches."
+        ) {
+            Tabs(
+                selection: Binding(
+                    get: { app.themeMode },
+                    set: { app.setTheme($0) }
+                ),
+                options: ThemeMode.allCases.map { ($0, $0.label) }
+            )
+            .frame(maxWidth: 240, alignment: .leading)
+            .accessibilityLabel("Appearance")
+        }
+    }
+
+    private var privacyNote: some View {
+        Callout(
+            icon: "lock",
+            title: "Local only",
+            detail: "The key travels only to 127.0.0.1 and is written to the runtime's .env. The app never displays it back."
+        )
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Text(
+                app.runtime.isLive
+                    ? "Connected to \(app.endpoint)"
+                    : "No runtime on \(app.endpoint) — demo data"
+            )
+            .font(Typeface.micro)
+            .foregroundStyle(Theme.muted)
+            Spacer()
+            AprilButton(variant: .outline, size: .md, title: "Close") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+        .background(Theme.card)
+        .overlay(alignment: .top) {
+            Separator()
+        }
+    }
+
+    // MARK: Actions
+
+    private func applyPreset(_ preset: String) {
+        switch preset {
+        case "openrouter": baseURL = "https://openrouter.ai/api/v1"
+        case "ollama": baseURL = "http://localhost:11434/v1"
+        case "openai": baseURL = "https://api.openai.com/v1"
+        default: break
+        }
+    }
+
+    private func presetName(_ settings: LLMSettings) -> String {
+        if settings.baseURL.contains("openrouter.ai") { return "openrouter" }
+        if settings.provider == "ollama" { return "ollama" }
+        if settings.baseURL.contains("api.openai.com") { return "openai" }
+        return "custom"
+    }
+
+    private func save() {
+        saving = true
+        saveNote = nil
+        Task {
+            let error = await app.saveLLM(
+                provider: provider == "ollama" ? "ollama" : "openai",
+                baseURL: baseURL,
+                model: model,
+                apiKey: apiKey
+            )
+            saving = false
+            if let error {
+                saveNote = error
+            } else {
+                saveNote = "Saved. The next message uses this model."
+                apiKey = ""
+                provider = presetName(app.llm)
+                baseURL = app.llm.baseURL
+                model = app.llm.model
+            }
+        }
+    }
+}
+
+// MARK: - Settings primitives (shadcn Card + Field)
+
+private struct SettingsCard<Content: View>: View {
+    let title: String
+    let description: String
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Card(radius: Radius.lg) {
+            CardHeader(
+                title: title,
+                description: description
+            )
+            Separator()
+            CardContent(spacing: 14) {
+                content()
+            }
+        }
+    }
+}
+
+private struct SettingsField<Content: View>: View {
+    let label: String
+    var hint: String?
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(Typeface.uiMedium)
+                .foregroundStyle(Theme.ink)
+            content()
+            if let hint {
+                Text(hint)
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct ProviderOption: Identifiable {
+    let id: String
+    let name: String
+    let host: String
+    let icon: String
+}
+
+private struct ProviderTile: View {
+    let option: ProviderOption
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: option.icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(selected ? Theme.accent : Theme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .fill(selected ? Theme.accentSoft : Theme.pill)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.name)
+                        .font(Typeface.uiMedium)
+                        .foregroundStyle(Theme.ink)
+                    Text(option.host)
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 14))
+                    .foregroundStyle(selected ? Theme.accent : Theme.hairline)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .cardSurface(
+                fill: selected ? Theme.accentSoft : (hovering ? Theme.hover : Theme.card),
+                border: selected ? Theme.accent : Theme.hairline,
+                lineWidth: selected ? 1.5 : 0.75
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactileButtonStyle())
+        .focusRing()
+        .onHover { hovering = $0 }
+        .animation(Motion.fade, value: hovering)
+        .accessibilityLabel("\(option.name), \(option.host)")
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
     }
 }
 
@@ -460,13 +701,7 @@ struct MCPAddSheet: View {
                 .textFieldStyle(.plain)
                 .font(Typeface.mono)
                 .accessibilityLabel(label)
-                .padding(.horizontal, 10)
-                .frame(height: Control.md)
-                .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Theme.pill))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .strokeBorder(Theme.inputBorder, lineWidth: 1)
-                )
+                .fieldStyle()
         }
     }
 }
@@ -476,9 +711,7 @@ struct MCPAddSheet: View {
 struct ArtifactSheet: View {
     let artifact: ArtifactItem
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode: ArtifactMode = .preview
-    @Namespace private var namespace
 
     var body: some View {
         VStack(spacing: 0) {
@@ -496,12 +729,7 @@ struct ArtifactSheet: View {
                 }
                 Spacer()
 
-                HStack(spacing: 2) {
-                    toggle("Preview", .preview)
-                    toggle("Code", .code)
-                }
-                .padding(2)
-                .background(Capsule().fill(Theme.pill))
+                Tabs(selection: $mode, options: [(.preview, "Preview"), (.code, "Code")])
 
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
@@ -517,7 +745,7 @@ struct ArtifactSheet: View {
             .padding(.horizontal, 16)
             .frame(height: 56)
 
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
 
             ScrollView {
                 Group {
@@ -540,30 +768,9 @@ struct ArtifactSheet: View {
         .background(Theme.canvas)
     }
 
-    private func toggle(_ title: String, _ value: ArtifactMode) -> some View {
-        Button {
-            withAnimation(Motion.enabled(Motion.fade, reduce: reduceMotion)) { mode = value }
-        } label: {
-            Text(title)
-                .font(Typeface.micro)
-                .foregroundStyle(mode == value ? Theme.ink : Theme.muted)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background {
-                    if mode == value {
-                        Capsule()
-                            .fill(Theme.card)
-                            .matchedGeometryEffect(id: "artifactMode", in: namespace)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .focusRing()
-        .accessibilityAddTraits(mode == value ? .isSelected : [])
-    }
 }
 
-private enum ArtifactMode { case preview, code }
+private enum ArtifactMode: Hashable { case preview, code }
 
 // MARK: - Quick entry
 
@@ -575,7 +782,7 @@ struct QuickEntryView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            AprilSparkleView(active: false, size: 18)
+            LogoMark(size: 24)
             TextField("Ask APRIL…", text: $text)
                 .textFieldStyle(.plain)
                 .font(Typeface.prompt)

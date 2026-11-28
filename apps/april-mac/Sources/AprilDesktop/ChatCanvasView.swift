@@ -2,11 +2,24 @@ import AppKit
 import SwiftUI
 
 struct HomeView: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 0) {
-            ChatCanvasView()
-            ComposerView()
+        Group {
+            if app.messages.isEmpty {
+                NewChatLanding()
+            } else {
+                VStack(spacing: 0) {
+                    ChatCanvasView()
+                    ComposerView()
+                        .padding(.horizontal, 24)
+                        .padding(.top, 6)
+                        .padding(.bottom, 13)
+                }
+            }
         }
+        .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: app.messages.isEmpty)
     }
 }
 
@@ -16,57 +29,8 @@ struct ChatCanvasView: View {
     @State private var atBottom = true
 
     var body: some View {
-        Group {
-            if app.messages.isEmpty {
-                emptyState
-            } else {
-                transcript
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: app.messages.isEmpty)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 20)
-            AprilSparkleView(active: false, size: 54)
-            Text("APRIL · Embodied Local Runtime")
-                .font(Typeface.display)
-                .tracking(-0.56)
-                .foregroundStyle(Theme.ink)
-            Text("A terminal that can reach the body: telemetry, lessons, tools, and the workspace.")
-                .font(Typeface.ui)
-                .foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 460)
-
-            if !app.runtime.isLive {
-                HStack(spacing: 6) {
-                    Circle().fill(Theme.muted).frame(width: 5, height: 5)
-                    Text("Demo data · no runtime on \(app.endpoint)")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 22)
-                .background(Capsule().fill(Theme.pill))
-            }
-
-            HStack(spacing: 8) {
-                ForEach(Self.starters, id: \.0) { starter in
-                    AprilButton(variant: .outline, size: .xs, title: starter.0) {
-                        app.submit(starter.1)
-                    }
-                }
-            }
-            .padding(.top, 2)
-
-            Spacer(minLength: 20)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
-        .frame(maxHeight: .infinity)
+        transcript
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var transcript: some View {
@@ -143,14 +107,6 @@ struct ChatCanvasView: View {
             }
         }
     }
-
-    private static let starters: [(String, String)] = [
-        ("Poll ESP32 nodes", "Poll the three ESP32 nodes and tell me whether anything is out of band."),
-        ("Run a probe", "Run one Harness² proposal on the memory target and report the selected candidate."),
-        ("Inspect MCP", "List the MCP servers, their transports, and which ones are enabled."),
-        ("Edit firmware", "Review the node-arm firmware diff and flag anything risky."),
-        ("Persona check", "Would the verifier profile inherit lessons learned under APRIL?")
-    ]
 }
 
 private struct BottomKey: PreferenceKey {
@@ -188,14 +144,7 @@ struct MessageView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                            .fill(Theme.pill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                            .strokeBorder(Theme.hairline, lineWidth: 0.6)
-                    )
+                    .cardSurface(radius: Radius.lg, fill: Theme.pill, lineWidth: 0.6)
 
                 if !message.attachments.isEmpty {
                     HStack(spacing: 5) {
@@ -229,18 +178,20 @@ struct MessageView: View {
 
     private var assistantRow: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let reasoning = message.reasoning {
-                ReasoningAccordion(reasoning: reasoning, streaming: message.isStreaming && message.text.isEmpty)
+            if !message.steps.isEmpty && !message.isStreaming {
+                TurnTrace(steps: message.steps, started: message.date)
             }
 
             if message.text.isEmpty {
                 if message.isStreaming {
                     HStack(spacing: 8) {
-                        AprilSparkleView(active: true, size: 15)
-                        Text("Proposing → Validate → Evaluate…")
+                        PhaseDots()
+                        Text(message.phase.isEmpty ? "Working…" : message.phase)
                             .font(Typeface.micro)
                             .foregroundStyle(Theme.muted)
                             .shimmering(true)
+                        Spacer(minLength: 2)
+                        ElapsedLabel(since: message.date)
                     }
                 }
             } else {
@@ -300,63 +251,94 @@ struct MessageView: View {
     }
 }
 
-// MARK: - Reasoning
+// MARK: - Turn phases
 
-private struct ReasoningAccordion: View {
-    let reasoning: ReasoningSummary
-    let streaming: Bool
+/// Three dots, the current one lit; the only motion while a turn runs.
+private struct PhaseDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 12, paused: reduceMotion)) { timeline in
+            let lit = reduceMotion ? 0 : Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(index == lit ? Theme.accent : Theme.muted.opacity(0.35))
+                        .frame(width: 4, height: 4)
+                }
+            }
+        }
+        .frame(width: 18, alignment: .leading)
+        .accessibilityLabel("Working")
+    }
+}
+
+private struct ElapsedLabel: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            Text("\(Int(max(0, context.date.timeIntervalSince(since))))s")
+                .font(Typeface.mono)
+                .foregroundStyle(Theme.muted)
+        }
+    }
+}
+
+/// The real steps the turn took; expands into them, no invented stage names.
+private struct TurnTrace: View {
+    let steps: [TurnStep]
+    let started: Date
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
+    private var seconds: Double {
+        max(0.1, (steps.last?.date ?? started).timeIntervalSince(started))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             Button {
                 withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 7) {
-                    AprilSparkleView(active: streaming, size: 14)
-                    Text(
-                        streaming
-                            ? "Proposing → Validate → Evaluate…"
-                            : "Thought for \(String(format: "%.1f", reasoning.seconds))s · \(reasoning.candidates) candidate\(reasoning.candidates == 1 ? "" : "s")"
-                    )
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .shimmering(streaming)
+                HStack(spacing: 6) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("Worked for \(String(format: "%.1f", seconds))s · \(steps.count) step\(steps.count == 1 ? "" : "s")")
+                        .font(Typeface.micro)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
+                        .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
+                .foregroundStyle(Theme.muted)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focusRing()
 
             if expanded {
-                HStack(spacing: 6) {
-                    ForEach(Array(reasoning.stages.enumerated()), id: \.offset) { index, stage in
-                        HStack(spacing: 5) {
-                            Text("\(index + 1)")
-                                .font(Typeface.metaStrong)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(steps) { step in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(step.date.formatted(date: .omitted, time: .standard))
+                                .font(Typeface.mono)
                                 .foregroundStyle(Theme.muted)
-                            Text(stage)
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.bodyText)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(Capsule().fill(Theme.pill))
-                        if index < reasoning.stages.count - 1 {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.muted)
+                                .fixedSize()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(step.title)
+                                    .font(Typeface.micro)
+                                    .foregroundStyle(Theme.bodyText)
+                                if !step.detail.isEmpty {
+                                    Text(step.detail)
+                                        .font(Typeface.micro)
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(2)
+                                }
+                            }
                         }
                     }
                 }
-                Text("Engine path for memory and device targets. The blind selector only runs on the workflow target.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
+                .padding(.leading, 2)
             }
         }
         .padding(.leading, 2)
@@ -409,14 +391,7 @@ private struct ActivityPill: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.pill.opacity(0.7))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                )
+                .cardSurface(fill: Theme.pill.opacity(0.7), lineWidth: 0.5)
             }
             .buttonStyle(.plain)
             .focusRing()
@@ -440,10 +415,7 @@ private struct ActivityPill: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.canvas)
-                )
+                .cardSurface(fill: Theme.canvas, border: .clear, lineWidth: 0)
             }
         }
     }
@@ -469,16 +441,11 @@ private struct BlockedCard: View {
     let messageID: UUID
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                Text("Persona gate · blocked")
-                    .font(Typeface.uiMedium)
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-            }
+        Card(border: Theme.ink.opacity(0.6), lineWidth: 1) {
+            CardHeader(
+                title: "Persona gate · blocked",
+                icon: "shield.lefthalf.filled"
+            )
 
             Text(block.command)
                 .font(Typeface.mono)
@@ -487,30 +454,22 @@ private struct BlockedCard: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.pill)
-                )
+                .cardSurface(fill: Theme.pill, border: .clear, lineWidth: 0)
 
             Text(block.reason)
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
+            CardFooter {
                 if block.recoverable {
-                    Button {
+                    AprilButton(
+                        variant: .outline,
+                        size: .xs,
+                        title: "Re-send with \u{60}# user approved\u{60}"
+                    ) {
                         app.approveBlocked(block, messageID: messageID)
-                    } label: {
-                        Text("Re-send with \u{60}# user approved\u{60}")
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
-                            .background(Capsule().fill(Theme.accent.opacity(0.10)))
-                            .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.4), lineWidth: 0.75))
                     }
-                    .buttonStyle(TactileButtonStyle())
                 }
                 Button("Dismiss") {
                     app.dismissBlocked(messageID: messageID)
@@ -526,15 +485,6 @@ private struct BlockedCard: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.ink.opacity(0.6), lineWidth: 1)
-        )
     }
 }
 
@@ -549,42 +499,34 @@ private struct ArtifactCard: View {
         Button {
             app.selectedArtifact = artifact
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .fill(Theme.accent.opacity(0.10))
-                    )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(artifact.name)
-                        .font(Typeface.uiMedium)
-                        .foregroundStyle(Theme.ink)
-                    Text("\(artifact.kind) · \(artifact.language)")
+            Card(padding: 10, spacing: 0, isHovering: hovering) {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                .fill(Theme.accent.opacity(0.10))
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artifact.name)
+                            .font(Typeface.uiMedium)
+                            .foregroundStyle(Theme.ink)
+                        Text("\(artifact.kind) · \(artifact.language)")
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Text("Open")
                         .font(Typeface.micro)
                         .foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
                 }
-                Spacer()
-                Text("Open")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .frame(maxWidth: 360, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(Theme.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .strokeBorder(hovering ? Theme.accent.opacity(0.5) : Theme.hairline, lineWidth: 0.75)
-            )
         }
         .buttonStyle(TactileButtonStyle())
         .onHover { hovering = $0 }
@@ -655,7 +597,7 @@ struct MarkdownView: View {
         case .table(let header, let rows):
             TableBlock(header: header, rows: rows)
         case .rule:
-            Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.vertical, 2)
+            Separator().padding(.vertical, 2)
         }
     }
 
@@ -847,7 +789,7 @@ private struct CodeBlock: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Card(padding: 0, spacing: 0, fill: Theme.pill.opacity(0.55), border: Theme.hairline, lineWidth: 0.6) {
             HStack {
                 Text(language.isEmpty ? "code" : language)
                     .font(Typeface.metaMedium)
@@ -867,7 +809,7 @@ private struct CodeBlock: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
 
             ScrollView(.horizontal) {
                 Text(code)
@@ -879,14 +821,6 @@ private struct CodeBlock: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .fill(Theme.pill.opacity(0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.6)
-        )
     }
 }
 
@@ -922,14 +856,7 @@ private struct TableBlock: View {
             }
             .padding(.horizontal, 12)
         }
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.6)
-        )
+        .cardSurface(lineWidth: 0.6)
     }
 }
 

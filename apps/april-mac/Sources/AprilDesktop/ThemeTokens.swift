@@ -8,9 +8,9 @@ import SwiftUI
 /// when the appearance flips — no theme object to thread through the tree.
 enum Theme {
     static let canvas = adaptive(0xFFFFFF, 0x000000)
-    static let sidebar = adaptive(0xF7F7F8, 0x000000)
-    static let card = adaptive(0xFFFFFF, 0x0D0D0F)
-    static let hover = adaptive(0xF0F0F2, 0x17171A)
+    static let sidebar = adaptive(0xF7F7F8, 0x1C1E22)
+    static let card = adaptive(0xFFFFFF, 0x1C1E22)
+    static let hover = adaptive(0xF0F0F2, 0x26262A)
     static let pill = adaptive(0xF4F4F5, 0x141416)
     static let hairline = adaptive(0xE4E4E7, 0x26262A)
     /// 3:1 against both the field fill and the card, per WCAG 1.4.11.
@@ -99,7 +99,7 @@ enum Motion {
 extension View {
     func hairlineBottom() -> some View {
         overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
         }
     }
 

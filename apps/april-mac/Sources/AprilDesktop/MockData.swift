@@ -2,20 +2,20 @@ import Foundation
 
 struct DemoTurn: Sendable {
     var text: String
-    var reasoning: ReasoningSummary?
+    var steps: [TurnStep]
     var activities: [ToolActivity]
     var blocked: BlockInfo?
     var artifacts: [ArtifactItem]
 
     init(
         text: String,
-        reasoning: ReasoningSummary? = nil,
+        steps: [TurnStep] = [],
         activities: [ToolActivity] = [],
         blocked: BlockInfo? = nil,
         artifacts: [ArtifactItem] = []
     ) {
         self.text = text
-        self.reasoning = reasoning
+        self.steps = steps
         self.activities = activities
         self.blocked = blocked
         self.artifacts = artifacts
@@ -84,11 +84,7 @@ enum MockData {
                 recoverable: true
             ),
             artifacts: [auditArtifact],
-            reasoning: ReasoningSummary(
-                seconds: 3.8,
-                candidates: 2,
-                stages: ["Propose", "Validate", "Evaluate", "Commit"]
-            )
+            steps: trace(seconds: 3.8)
         ),
         ChatMessage(
             role: .user,
@@ -96,6 +92,21 @@ enum MockData {
             date: ago(hours: 1, minutes: -4)
         )
     ]
+
+    /// Demo turns still take real-looking steps, named after what the runtime does.
+    static func trace(seconds: Double, tool: String? = nil) -> [TurnStep] {
+        var titles = ["Recalled 2 memories", "Asked the model"]
+        if let tool { titles.append("Ran \(tool)") }
+        titles.append("Saved the turn")
+        let end = Date()
+        let slice = seconds / Double(max(1, titles.count))
+        return titles.enumerated().map { index, title in
+            TurnStep(
+                title: title,
+                date: end.addingTimeInterval(-seconds + slice * Double(index + 1))
+            )
+        }
+    }
 
     static let heroReply = """
     Three nodes answered over wifi. **esp32-arm-03** is reachable but idle, and `node-env-02` is **one degree over** the comfort band I use for a workshop.
@@ -142,7 +153,7 @@ enum MockData {
             activities: [
                 ToolActivity(name: "read_file", summary: #"{"path": "runs/lessons.jsonl"}"#, status: .ok, result: "3 lessons", duration: 0.01)
             ],
-            reasoning: ReasoningSummary(seconds: 2.4, candidates: 2, stages: ["Propose", "Validate", "Evaluate", "Commit"])
+            steps: trace(seconds: 2.4)
         )
     ]
 
@@ -521,7 +532,7 @@ enum MockData {
             - Chat is a single delta per model turn, not token streaming.
             - Stop cancels the client stream; the runtime may still finish the turn.
             """,
-            reasoning: ReasoningSummary(seconds: 1.2, candidates: 1, stages: ["Route", "Compose"]),
+            steps: trace(seconds: 1.2),
             activities: [
                 ToolActivity(name: "runtime.probe", summary: "GET /healthz", status: .failed, result: "connection refused")
             ]
@@ -547,7 +558,7 @@ enum MockData {
 
             This tab is still read-only: `april/body/esp32.py` exposes telemetry and no actuation path.
             """,
-            reasoning: ReasoningSummary(seconds: 2.1, candidates: 1, stages: ["Read", "Compare", "Report"]),
+            steps: trace(seconds: 2.1),
             activities: [
                 ToolActivity(name: "shell_execute", summary: #"{"command": "python3 -m april"}"#, status: .ok, result: "ok: body telemetry", duration: 2.7),
                 ToolActivity(name: "read_file", summary: #"{"path": "runs/device-audit.md"}"#, status: .ok, result: "2.1 kB", duration: 0.01)
@@ -572,7 +583,7 @@ enum MockData {
 
             So the Learning tab can show lessons today; a candidate matrix needs the engine to return its candidates first.
             """,
-            reasoning: ReasoningSummary(seconds: 2.4, candidates: 2, stages: ["Propose", "Validate", "Evaluate", "Commit"]),
+            steps: trace(seconds: 2.4),
             activities: [
                 ToolActivity(name: "read_file", summary: #"{"path": "runs/lessons.jsonl"}"#, status: .ok, result: "3 lessons", duration: 0.01)
             ]
@@ -592,7 +603,7 @@ enum MockData {
 
             A runner would need a `WorkflowTarget` adapter in `build()` and a route to start a run. Until then, the cards here describe intended pipelines and execute nothing.
             """,
-            reasoning: ReasoningSummary(seconds: 1.6, candidates: 1, stages: ["Inspect", "Explain"]),
+            steps: trace(seconds: 1.6),
             activities: [
                 ToolActivity(name: "read_file", summary: #"{"path": "april/app.py"}"#, status: .ok, result: "100 lines", duration: 0.01)
             ]
@@ -612,7 +623,7 @@ enum MockData {
 
             Hook trust is **not** a runtime toggle. It is read from `APRIL_TRUST_WORKSPACE_HOOKS` when the hook set loads, so this screen shows it, it does not flip it.
             """,
-            reasoning: ReasoningSummary(seconds: 1.4, candidates: 1, stages: ["List", "Explain"]),
+            steps: trace(seconds: 1.4),
             activities: [
                 ToolActivity(name: "mcp__filesystem__list", summary: "{}", status: .ok, result: "12 tools", duration: 0.3)
             ]
@@ -637,7 +648,7 @@ enum MockData {
 
             The Code tab is read-only in this build: there is no workspace or git route in `april/api`, so the tree and diff are fixtures.
             """,
-            reasoning: ReasoningSummary(seconds: 2.0, candidates: 1, stages: ["Read", "Review"]),
+            steps: trace(seconds: 2.0),
             activities: [
                 ToolActivity(name: "read_file", summary: #"{"path": "firmware/node_arm/main.cpp"}"#, status: .ok, result: "1.8 kB", duration: 0.02)
             ]
@@ -658,7 +669,7 @@ enum MockData {
 
             The sliders here are a local preview. Writing a profile changes temperature and guardrails, so it needs a validated write route before this becomes editable.
             """,
-            reasoning: ReasoningSummary(seconds: 1.8, candidates: 1, stages: ["Read profile", "Derive"]),
+            steps: trace(seconds: 1.8),
             activities: [
                 ToolActivity(name: "read_file", summary: #"{"path": "profiles/april.json"}"#, status: .ok, result: "70/90/45/88/20", duration: 0.01)
             ]

@@ -65,16 +65,11 @@ struct LiveDevicesFloatingWidget: View {
     }
 
     private var expandedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Live devices")
-                    .font(Typeface.uiMedium)
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                Text(app.devices.isEmpty ? "no body route" : "\(online)/\(app.devices.count) online")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-            }
+        Card(padding: 16, spacing: 10, border: Theme.accent, lineWidth: 0.9) {
+            CardHeader(
+                title: "Live devices",
+                trailing: app.devices.isEmpty ? "no body route" : "\(online)/\(app.devices.count) online"
+            )
 
             if app.devices.isEmpty {
                 Text("The window is live, but `GET /api/body` is not implemented, so device state is unknown.")
@@ -125,9 +120,9 @@ struct LiveDevicesFloatingWidget: View {
                 }
             }
 
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
 
-            HStack {
+            CardFooter {
                 Text("Click to open Body")
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
@@ -137,16 +132,7 @@ struct LiveDevicesFloatingWidget: View {
                     .foregroundStyle(Theme.accent)
             }
         }
-        .padding(16)
         .frame(width: 340)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(Theme.accent, lineWidth: 0.9)
-        )
         .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
         .contentShape(Rectangle())
         .onTapGesture { app.select(.body) }

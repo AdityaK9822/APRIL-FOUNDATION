@@ -16,11 +16,14 @@ APRIL is a Python agent runtime with four seams:
 ## Run
 
 ```bash
-cp .env.example .env              # point it at an OpenAI-compatible endpoint
-python3 -m april                  # offline self-check: no model, no network, no device
-python3 -m april.cli.main         # Textual TUI
-python3 -m april.cli.main --api   # FastAPI on 127.0.0.1:8000
+cp .env.example .env                        # point it at an OpenAI-compatible endpoint
+.venv/bin/python -m april                   # offline self-check
+.venv/bin/python -m april.cli.main          # Textual TUI
+.venv/bin/python -m april.cli.main --api    # FastAPI on 127.0.0.1:8000
 ```
+
+The TUI/API need the project venv (`textual`, `fastapi`, `uvicorn`); the self-check
+is stdlib-only and also runs under system `python3`.
 
 Install the console script:
 
@@ -29,9 +32,26 @@ pip install -e .
 april
 ```
 
+## Desktop app (macOS)
+
+A native SwiftUI client for the same FastAPI front door, with an explicitly
+labelled demo mode when it is offline:
+
+```bash
+cd apps/april-mac
+./build-app.sh
+open dist/APRIL.app
+```
+
+No third-party dependencies. Build details, the CLT SDK workaround, the API
+contract, keyboard map, and the honest "not wired" list live in
+[`docs/frontend.md`](docs/frontend.md).
+
 ## Configuration
 
 `.env` / `.env.example`: `OPENAI_API_KEY`, `OPENAI_API_BASE_URL`, `OPENAI_MODEL`,
+`APRIL_LLM` (`ollama` uses the native `/api/chat` route and honours the Think
+toggle; defaults to `ollama` when the base URL is `:11434`),
 `APRIL_PERSONA`, `APRIL_MEMORY_DB`, `APRIL_WORKSPACE`, `APRIL_LEARN_TARGETS`,
 `APRIL_ESP32_DEVICES`, `APRIL_MCP_REGISTRY`, `APRIL_TRUST_WORKSPACE_HOOKS`.
 
@@ -51,6 +71,8 @@ april/
 ├── api/          # FastAPI front door
 ├── cli/          # Textual TUI
 └── config/       # settings
+
+apps/april-mac/   # native SwiftUI client (see docs/frontend.md)
 ```
 
 Reference clones live at `docs/Ref/ZCode` and `docs/Ref/harness2` (git-ignored).
@@ -58,9 +80,12 @@ Reference clones live at `docs/Ref/ZCode` and `docs/Ref/harness2` (git-ignored).
 ## Tests
 
 ```bash
-python3 -m april          # offline self-check
-.venv/bin/pytest tests -q # API + TUI front-door tests
+.venv/bin/python -m april  # offline self-check
+.venv/bin/pytest tests -q  # API + TUI front-door tests
 ```
+
+The macOS client has no XCTest target; its debug launch self-check covers the
+markdown parser, persona temperature, and one demo turn.
 
 ## License
 

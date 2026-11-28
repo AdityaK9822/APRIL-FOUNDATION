@@ -69,14 +69,7 @@ struct ComposerView: View {
 
                 actionStrip
             }
-            .background(
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                    .fill(Theme.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.75)
-            )
+            .cardSurface(radius: Radius.lg)
 
             Text("Local runtime · device actuation is not wired.")
                 .font(Typeface.micro)
@@ -86,9 +79,6 @@ struct ComposerView: View {
         .frame(maxWidth: 740)
         .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: app.queuedPrompt)
         .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: app.attachments.count)
-        .padding(.horizontal, 24)
-        .padding(.top, 6)
-        .padding(.bottom, 13)
     }
 
     private func queuedBanner(_ text: String) -> some View {
@@ -125,14 +115,7 @@ struct ComposerView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1)
-        )
+        .cardSurface(radius: Radius.sm, border: Theme.accent.opacity(0.55), lineWidth: 1)
     }
 
     private var attachmentStrip: some View {
@@ -172,7 +155,7 @@ struct ComposerView: View {
 
     private var suggestionStrip: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            Separator()
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     if suggestions.isEmpty {
@@ -260,6 +243,33 @@ struct ComposerView: View {
             .buttonStyle(TactileButtonStyle())
 
             Spacer(minLength: 4)
+
+            Button { app.thinkEnabled.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 13))
+                    Text("Think")
+                        .font(Typeface.micro)
+                }
+                .foregroundStyle(app.thinkEnabled ? Theme.accent : Theme.muted)
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .background(Capsule().fill(Theme.pill))
+                .overlay(
+                    Capsule().strokeBorder(
+                        app.thinkEnabled ? Theme.accent.opacity(0.55) : .clear,
+                        lineWidth: 1
+                    )
+                )
+            }
+            .buttonStyle(TactileButtonStyle())
+            .help(
+                app.thinkEnabled
+                    ? "Thinking is on — the model reasons before answering"
+                    : "Thinking is off — faster replies"
+            )
+            .accessibilityLabel("Toggle model thinking")
+            .accessibilityValue(app.thinkEnabled ? "on" : "off")
 
             Button { app.configOpen = true } label: {
                 HStack(spacing: 5) {
