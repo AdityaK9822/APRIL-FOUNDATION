@@ -121,6 +121,7 @@ struct LimbRecord: Decodable, Sendable {
 struct BodyEnvelope: Decodable, Sendable {
     let devices: [LimbRecord]
     let registry: Bool
+    let ports: [String]?
 }
 
 struct LimbProbe: Decodable, Sendable {
@@ -596,6 +597,14 @@ final class AprilRuntimeClient {
         let (data, _) = try await request(path: "/api/models", method: "GET", body: nil)
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let models = obj["models"] as? [String] { return models }
+        return []
+    }
+
+    /// The thinking levels this exact model offers — the provider decides.
+    func fetchIntelligence() async throws -> [String] {
+        let (data, _) = try await request(path: "/api/intelligence", method: "GET", body: nil)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let modes = obj["modes"] as? [String], !modes.isEmpty { return modes }
         return []
     }
 

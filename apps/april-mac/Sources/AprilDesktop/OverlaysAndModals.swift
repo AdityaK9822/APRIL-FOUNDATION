@@ -9,6 +9,7 @@ struct PaletteOverlay: View {
     @State private var query = ""
     @State private var filter: PaletteFilter = .all
     @State private var hoveringItem: PaletteItem.ID?
+    @State private var selectedIndex = 0
     @FocusState private var focused: Bool
 
     private var results: [PaletteItem] {
@@ -21,6 +22,10 @@ struct PaletteOverlay: View {
             }
             .prefix(40)
             .map { $0 }
+    }
+
+    private var selectedItem: PaletteItem? {
+        results.indices.contains(selectedIndex) ? results[selectedIndex] : results.first
     }
 
     var body: some View {
@@ -40,7 +45,17 @@ struct PaletteOverlay: View {
                         .focused($focused)
                         .accessibilityLabel("Search sessions, devices, lessons, tools")
                         .onSubmit {
-                            if let first = results.first { app.activate(first) }
+                            if let item = selectedItem { app.activate(item) }
+                        }
+                        .onKeyPress(.downArrow) {
+                            guard !results.isEmpty else { return .ignored }
+                            selectedIndex = min(selectedIndex + 1, results.count - 1)
+                            return .handled
+                        }
+                        .onKeyPress(.upArrow) {
+                            guard !results.isEmpty else { return .ignored }
+                            selectedIndex = max(selectedIndex - 1, 0)
+                            return .handled
                         }
                     Kbd(keys: "esc")
                 }
@@ -61,59 +76,92 @@ struct PaletteOverlay: View {
 
                 Separator()
 
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if results.isEmpty {
-                            Text("Nothing matches.")
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.muted)
-                                .padding(18)
-                        } else {
-                            ForEach(results) { item in
-                                Button {
-                                    app.activate(item)
-                                } label: {
-                                    HStack(spacing: 9) {
-                                        Image(systemName: item.icon)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(Theme.accent)
-                                            .frame(width: 18)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(item.title)
-                                                .font(Typeface.ui)
-                                                .foregroundStyle(Theme.ink)
-                                                .lineLimit(1)
-                                            Text(item.subtitle)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            if results.isEmpty {
+                                Text("Nothing matches.")
+                                    .font(Typeface.micro)
+                                    .foregroundStyle(Theme.muted)
+                                    .padding(18)
+                            } else {
+                                ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
+                                    Button {
+                                        app.activate(item)
+                                    } label: {
+                                        HStack(spacing: 9) {
+                                            Image(systemName: item.icon)
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(Theme.accent)
+                                                .frame(width: 18)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(item.title)
+                                                    .font(Typeface.ui)
+                                                    .foregroundStyle(Theme.ink)
+                                                    .lineLimit(1)
+                                                Text(item.subtitle)
+                                                    .font(Typeface.micro)
+                                                    .foregroundStyle(Theme.muted)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text(label(for: item.kind))
                                                 .font(Typeface.micro)
                                                 .foregroundStyle(Theme.muted)
-                                                .lineLimit(1)
                                         }
-                                        Spacer()
-                                        Text(label(for: item.kind))
-                                            .font(Typeface.micro)
-                                            .foregroundStyle(Theme.muted)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 44)
+                                        .background(
+                                            hoveringItem == item.id
+                                                ? Theme.hover.opacity(0.6)
+                                                : (selectedIndex == index ? Theme.accent.opacity(0.08) : .clear)
+                                        )
+                                        .overlay(alignment: .leading) {
+                                            if selectedIndex == index {
+                                                Capsule()
+                                                    .fill(Theme.accent)
+                                                    .frame(width: 2)
+                                                    .padding(.vertical, 8)
+                                                    .padding(.leading, 3)
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 44)
-                                    .background(hoveringItem == item.id ? Theme.hover.opacity(0.6) : .clear)
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .focusRing().actionTarget()
+                                    .onHover { inside in
+                                        hoveringItem = inside ? item.id : nil
+                                        if inside { selectedIndex = index }
+                                    }
+                                    .animation(Motion.fade, value: hoveringItem)
+                                    .accessibilityLabel("\(item.title), \(label(for: item.kind))")
+                                    .accessibilityAddTraits(selectedIndex == index ? .isSelected : [])
+                                    .id(item.id)
                                 }
-                                .buttonStyle(.plain)
-                                .focusRing()
-                                .onHover { hoveringItem = $0 ? item.id : nil }
-                                .animation(Motion.fade, value: hoveringItem)
-                                .accessibilityLabel("\(item.title), \(label(for: item.kind))")
                             }
                         }
                     }
+                    .frame(maxHeight: 360)
+                    .scrollIndicators(.hidden)
+                    .onChange(of: selectedIndex) { _, index in
+                        guard results.indices.contains(index) else { return }
+                        proxy.scrollTo(results[index].id, anchor: .center)
+                    }
                 }
-                .frame(maxHeight: 360)
-                .scrollIndicators(.hidden)
             }
             .frame(width: 640)
             .glassSurface(radius: Radius.lg, material: .popover, castsShadow: true)
             .accessibilityAddTraits(.isModal)
-            .onAppear { focused = true }
+            .onAppear {
+                focused = true
+                selectedIndex = 0
+            }
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            .onChange(of: filter) { _, _ in selectedIndex = 0 }
+            .onChange(of: results.count) { _, count in
+                selectedIndex = min(selectedIndex, max(0, count - 1))
+            }
             .onExitCommand { app.paletteOpen = false }
         }
     }
@@ -229,8 +277,7 @@ struct ConfigSheet: View {
             Spacer()
             HStack(spacing: 6) {
                 StatusDot(
-                    color: app.runtime.isLive ? Theme.accent : Theme.muted,
-                    pulsing: app.runtime.isLive
+                    color: app.runtime.isLive ? Theme.accent : Theme.muted
                 )
                 Text(app.runtime.isLive ? "Live" : "Demo")
                     .font(Typeface.micro)
@@ -305,7 +352,7 @@ struct ConfigSheet: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(TactileButtonStyle())
-                    .focusRing()
+                    .focusRing().actionTarget()
                     .help("Copy command")
                     .accessibilityLabel("Copy start command")
                 }
@@ -626,7 +673,7 @@ private struct ProviderTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TactileButtonStyle())
-        .focusRing()
+        .focusRing().actionTarget()
         .onHover { hovering = $0 }
         .animation(Motion.fade, value: hovering)
         .accessibilityLabel("\(option.name), \(option.host)")
@@ -761,7 +808,7 @@ struct ArtifactSheet: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.accent)
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
 
                 ChromeIconButton(system: "xmark", size: 22) { dismiss() }
             }

@@ -166,12 +166,12 @@ struct MessageView: View {
 
                 HStack(spacing: 10) {
                     Button("Copy") { app.copy(message.text) }
+                        .focusRing().actionTarget()
                     Text(Self.time(message.date))
                 }
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .buttonStyle(.plain)
-                .focusRing()
             }
         }
     }
@@ -189,7 +189,6 @@ struct MessageView: View {
                         Text(message.phase.isEmpty ? "Working…" : message.phase)
                             .font(Typeface.micro)
                             .foregroundStyle(Theme.muted)
-                            .shimmering(true)
                         Spacer(minLength: 2)
                         ElapsedLabel(since: message.date)
                     }
@@ -231,14 +230,15 @@ struct MessageView: View {
                 HStack(spacing: 12) {
                     Button("Copy") { app.copy(message.text) }
                         .disabled(message.text.isEmpty)
+                        .focusRing().actionTarget()
                     Button("Retry") { app.retry(assistantID: message.id) }
+                        .focusRing().actionTarget()
                     Text(Self.time(message.date))
                     Spacer()
                 }
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .buttonStyle(.plain)
-                .focusRing()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -258,8 +258,8 @@ private struct PhaseDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 12, paused: reduceMotion)) { timeline in
-            let lit = reduceMotion ? 0 : Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let lit = reduceMotion ? 0 : Int(timeline.date.timeIntervalSinceReferenceDate) % 3
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { index in
                     Circle()
@@ -314,7 +314,7 @@ private struct TurnTrace: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .focusRing()
+            .focusRing().actionTarget()
 
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
@@ -394,7 +394,7 @@ private struct ActivityPill: View {
                 .cardSurface(fill: Theme.pill.opacity(0.7), lineWidth: 0.5)
             }
             .buttonStyle(.plain)
-            .focusRing()
+            .focusRing().actionTarget()
 
             if expanded {
                 VStack(alignment: .leading, spacing: 4) {
@@ -477,7 +477,7 @@ private struct BlockedCard: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
                 Spacer()
             }
 
@@ -806,7 +806,7 @@ private struct CodeBlock: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

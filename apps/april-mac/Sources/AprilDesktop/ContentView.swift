@@ -10,30 +10,23 @@ struct ContentView: View {
                 TopDockBarView()
                     .frame(height: 52)
 
-                workspace
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .overlay(alignment: .leading) {
-                        if app.sidebarVisible {
-                            SidebarView()
-                                .transition(.move(edge: .leading))
-                                .zIndex(2)
-                        }
+                HStack(spacing: 0) {
+                    if app.sidebarVisible {
+                        SidebarView()
+                            .transition(.move(edge: .leading))
                     }
-                    .overlay(alignment: .trailing) {
-                        if app.logsOpen {
-                            LiveLogSidebar()
-                                .transition(.move(edge: .trailing))
-                                .zIndex(2)
-                        }
-                    }
-            }
 
-            if app.tab != .body && app.showLiveDevices && !app.logsOpen {
-                LiveDevicesFloatingWidget()
-                    .padding(.top, 66)
-                    .padding(.trailing, 18)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    workspace
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .overlay(alignment: .trailing) {
+                            if app.logsOpen {
+                                LiveLogSidebar()
+                                    .transition(.move(edge: .trailing))
+                                    .zIndex(2)
+                            }
+                        }
+                }
             }
 
             if app.paletteOpen {

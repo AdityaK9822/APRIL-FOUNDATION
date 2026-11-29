@@ -29,44 +29,20 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        Sidebar(width: 256) {
+        Sidebar(width: 260) {
             sidebarHeader
         } content: {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if !pinnedSessions.isEmpty {
-                        SidebarGroup(label: "Pinned") {
-                            ForEach(pinnedSessions) { session in
-                                SessionRow(session: session)
-                            }
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    quickSearch
 
-                    ForEach(groups, id: \.0) { group in
-                        SidebarGroup(label: group.0) {
-                            ForEach(group.1) { session in
-                                SessionRow(session: session)
-                            }
-                        }
-                    }
-
-                    if app.savedSessions.isEmpty {
-                        EmptyState(
-                            icon: "bubble.left.and.bubble.right",
-                            title: "No sessions yet",
-                            detail: "Start one with \u{2318}N."
-                        )
-                    }
-
-                    if !archivedSessions.isEmpty {
-                        SidebarGroup(label: "Archived") {
-                            ForEach(archivedSessions) { session in
-                                SessionRow(session: session)
-                            }
-                        }
+                    if app.tab == .home {
+                        sessionList
+                    } else {
+                        TabRail()
+                            .padding(8)
                     }
                 }
-                .padding(.bottom, 14)
             }
             .scrollIndicators(.hidden)
         } footer: {
@@ -74,48 +50,107 @@ struct SidebarView: View {
         }
     }
 
-    private var sidebarHeader: some View {
-        VStack(spacing: 6) {
-            Button {
-                Task { await app.newSession() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                    Text("New session")
-                        .font(Typeface.uiMedium)
-                        .foregroundStyle(Theme.ink)
-                    Spacer()
-                    Kbd(keys: "⌘N")
+    private var sessionList: some View {
+        LazyVStack(alignment: .leading, spacing: 2) {
+            if !pinnedSessions.isEmpty {
+                SidebarGroup(label: "Pinned") {
+                    ForEach(pinnedSessions) { session in
+                        SessionRow(session: session)
+                    }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .cardSurface(radius: Radius.sm, fill: hoveringNew ? Theme.hover : Theme.card)
             }
-            .buttonStyle(TactileButtonStyle())
-            .onHover { hoveringNew = $0 }
 
-            Button {
-                app.paletteOpen = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("Quick search")
-                        .font(Typeface.ui)
-                    Spacer()
-                    Kbd(keys: "⌘K")
+            ForEach(groups, id: \.0) { group in
+                SidebarGroup(label: group.0) {
+                    ForEach(group.1) { session in
+                        SessionRow(session: session)
+                    }
                 }
-                .foregroundStyle(Theme.bodyText)
-                .padding(.horizontal, 10)
-                .frame(height: 32)
             }
-            .buttonStyle(TactileButtonStyle())
+
+            if app.savedSessions.isEmpty {
+                EmptyState(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "No sessions yet",
+                    detail: "Start one with \u{2318}N."
+                )
+            }
+
+            if !archivedSessions.isEmpty {
+                SidebarGroup(label: "Archived") {
+                    ForEach(archivedSessions) { session in
+                        SessionRow(session: session)
+                    }
+                }
+            }
         }
+        .padding(.bottom, 14)
+    }
+
+    @ViewBuilder private var sidebarHeader: some View {
+        if app.tab == .home {
+            newSessionCard
+        } else {
+            HStack(spacing: 8) {
+                Text(app.tab.title)
+                    .font(Typeface.uiMedium)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                ChromeIconButton(system: "plus", help: "New session  ⌘N", size: 24) {
+                    Task { await app.newSession() }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: TitleBand.height)
+        }
+    }
+
+    private var newSessionCard: some View {
+        Button {
+            Task { await app.newSession() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                Text("New session")
+                    .font(Typeface.uiMedium)
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Kbd(keys: "⌘N")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .cardSurface(radius: Radius.sm, fill: hoveringNew ? Theme.hover : Theme.card)
+        }
+        .buttonStyle(TactileButtonStyle())
+        .onHover { hoveringNew = $0 }
         .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .frame(height: TitleBand.height)
+    }
+
+    /// Below the title-band hairline, so the line runs unbroken from the
+    /// workspace through the sidebar.
+    private var quickSearch: some View {
+        Button {
+            app.paletteOpen = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                Text("Quick search")
+                    .font(Typeface.ui)
+                Spacer()
+                Kbd(keys: "⌘K")
+            }
+            .foregroundStyle(Theme.bodyText)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+        }
+        .buttonStyle(TactileButtonStyle())
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
     }
 
     private var footer: some View {
@@ -201,7 +236,7 @@ private struct SessionRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
                 .accessibilityAddTraits(isActive ? .isSelected : [])
 
                 Menu {

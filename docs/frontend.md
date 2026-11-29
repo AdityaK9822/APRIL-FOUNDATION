@@ -87,7 +87,7 @@ light wallpapers, restore a charcoal plate for `logo.png` only.
 | Mode | Trigger | Data |
 |---|---|---|
 | **Live** | `GET /healthz` → 200 on `127.0.0.1:8000` | Sessions, tools, skills, MCP, patterns, events, chat |
-| **Demo** | health probe fails | Fixtures only, labelled in the runtime pill and empty state |
+| **Demo** | health probe fails | Fixtures only; the dock's runtime pill is hidden and empty states say what the live route would provide |
 | **Probing** | launch / reconnect | transient |
 
 The app does **not** start the server. Settings shows the command and re-probes.
@@ -123,10 +123,10 @@ missing` badge, because the API exposes no persona route.
 | `GET /api/mcp/servers` | registry list |
 | `POST/PATCH/DELETE /api/mcp/servers/{id}` | registry CRUD |
 | `POST /api/mcp/servers/{id}/test` | record/probe validation |
-| `GET /api/body` | limbs (env + app-registered) with `source`/`removable` |
+| `GET /api/body` | limbs (env + app-registered) with `source`/`removable`, plus detected USB `ports` |
 | `POST /api/body` | register a limb (`name`, `transport` http\|serial, `address`, `risk`) |
 | `DELETE /api/body/{id}` | remove an app-registered limb |
-| `POST /api/body/{id}/test` | real read over the limb's transport |
+| `POST /api/body/{id}/test` | real read over the limb's transport (HTTP or serial) |
 | `GET /api/patterns` | experience patterns |
 | `PATCH /api/patterns/{id}/status` | approve / reject / candidate |
 | `GET /api/settings/llm` | provider, endpoint, model, `key_set` |
@@ -186,8 +186,9 @@ lands.
 | `⌘1` … `⌘7` | Home, Body, Learning, Workflows, Tools & MCP, Memory & Persona, Code |
 | `⌘N` | New session |
 | `⌘K` | Quick search / command palette |
+| `↑` / `↓` | Move the command-palette selection |
+| `⏎` | Run the selected palette result |
 | `⌘\` | Toggle sidebar |
-| `⌘⇧L` | Toggle the Live Devices widget |
 | `⌥Space` | Quick Entry panel (Carbon global hotkey) |
 | `⌘,` | Runtime settings |
 | `⏎` / `⇧⏎` / `⌘⏎` | Send / newline / queue |
@@ -196,9 +197,13 @@ lands.
 `⌥Space` is registered with Carbon. If another app owns it, registration fails
 silently; the menu item still opens Quick Entry.
 
-The sidebar starts hidden on every launch; `⌘\` or the dock's layout button
-slides it in over the workspace. It is a vibrancy panel, so content stays
-visible through it; the workspace does not reflow.
+The sidebar starts visible. It is a layout column, not an overlay: `⌘\` or the
+dock's layout button adds or drops its 260pt column and the workspace reflows
+beside it. Its content is context-aware — Home lists sessions; every feature tab
+hosts that tab's rail in the title band (a compact New session icon replaces the
+Home card).
+hosts that tab's rail (limbs, lessons, pipelines, tools, patterns, workspace
+files), so the tab itself is only the focused detail pane.
 
 ### Settings sheet
 
@@ -232,6 +237,15 @@ Command-Return queues.
   `/new`, `/clear`, `/help`. Anything else is sent as a normal prompt.
 - Attachments (files, demo devices, workflow references) are folded into the
   prompt as an "Attached context" block; the chat route accepts text only.
+
+### Turn trace
+
+Every assistant turn carries a step trace, seeded with "Sending to the
+runtime" and closed with a terminal step — "Replied", "Failed" or "Stopped".
+Completed replies keep the same expandable `Worked for …s · N steps`
+disclosure that stopped/failed turns always had, so the trace stays
+inspectable after the model has answered. Steps are session-local: the backend
+stores role/content only, so a restored transcript has no steps.
 
 ### New chat
 
@@ -277,15 +291,6 @@ Pin/Unpin, Rename…, Archive/Unarchive, Delete… (confirmed), and Copy session
   `savedSessions` only, so legacy empty rows and brand-new windows stay out of
   the sidebar, recents, and palette. Demo mode follows the same rule.
 
-### Live Devices
-
-Collapsed pill → hover expands a telemetry peek → click opens Body. The pill is
-anchored top-right and never moves; the peek drops below it (opacity +
-scale 0.98 from the top-trailing corner, 0.26s spring). It does not reserve
-layout space, so the card overlays content by design. In live mode with no
-limbs it says `Live Devices · —` and the peek points at the Body tab's
-registration form.
-
 ### Omitted from v1
 
 - Voice input. macOS system dictation works inside the `NSTextView`; there is no
@@ -293,7 +298,7 @@ registration form.
 - Subagent pipeline mode and Harness² probe-depth pickers — neither is a
   per-turn API parameter.
 - Mid-turn steering. Stop is client-side; ⌘⏎ queues after the turn.
-- Resizable sidebar (fixed 256pt). No "open in new window", projects, sections,
+- Resizable sidebar (fixed 260pt). No "open in new window", projects, sections,
   or cross-device sync — the app has a single window and no project model.
   Search across transcripts is not built; only the ⌘K palette over session
   titles.
@@ -318,13 +323,13 @@ apps/april-mac/
     ├── MockData.swift            fixtures + canned demo turns
     ├── AprilRuntimeClient.swift  URLSession + SSE, live routes, demo stream
     ├── TopDockBarView.swift      titlebar/dock, runtime pill, tab matcher
-    ├── SidebarView.swift         sessions, pinning, footer, theme
+    ├── SidebarView.swift         context sidebar: session list or the tab rail,
+    │                             pinning, footer, theme
     ├── ChatCanvasView.swift      transcript, markdown renderer, tool/gate cards
     ├── NewChatLanding.swift      new-chat greeting, composer, starters, recents
     ├── ComposerView.swift        input, attachments, suggestions, send states
     ├── NativePromptTextView.swift  NSTextView bridge
     ├── AprilSparkleView.swift    living mark + sparkline
-    ├── LiveDevicesFloatingWidget.swift
     ├── FeatureTabsView.swift     Body, Learning, Workflows, Tools, Memory, Code
     └── OverlaysAndModals.swift   palette, inspector, settings, MCP add,
                                   artifact sheet, Quick Entry panel + hotkey
@@ -364,7 +369,7 @@ in the bar; the native titlebar buttons are hidden. Hover shows ×/−/expand,
 Option-click on green zooms instead of entering full screen, and the cluster
 dims when the window is inactive. A visibility guard centers the window only
 when its restored frame has no usable slice on any attached display. Sidebar
-width is fixed at 256pt.
+width is fixed at 260pt.
 
 ---
 
@@ -383,7 +388,7 @@ width is fixed at 256pt.
 | Muted | `#52525B` | `#A1A1AA` |
 | Accent (amethyst) | `#7B3FA0` | `#B98FE8` |
 | On accent | `#FFFFFF` | `#09090B` |
-| Glass charcoal tint | `#16171A` @ 20% | `#16171A` @ 75% |
+| Glass charcoal tint | `#16171A` @ 15% | `#16171A` @ 75% |
 
 Three colours: white, black, and one amethyst. Every grey above is a tint of the
 first two; there is no second or third hue.
@@ -395,7 +400,7 @@ first two; there is no second or third hue.
 - Radii: 8 / 12 / 16pt continuous superellipses.
 - Controls follow shadcn's anatomy, not its CSS: `AprilButton`
   (primary/secondary/outline/ghost/link; xs/sm/md = 28/32/36pt), `Kbd`,
-  `.fieldStyle()` inputs at 36pt, 16pt icons, a 3pt focus ring at 50%, and
+  `.fieldStyle()` inputs at 36pt, 16pt icons, a 2pt full-accent focus ring, and
   disabled controls at 50%. Card padding stays 16pt here because the tabs are
   information-dense.
 - Components ported from shadcn: `Card` with `CardHeader`/`CardContent`/
@@ -404,33 +409,48 @@ first two; there is no second or third hue.
   `Sidebar` with `SidebarGroup`/`SidebarItem`, `ChartContainer` + `BarChart`
   (the device sparkline is a filled chart), `EmptyState`, and `PageHeader`.
   Views compose these instead of drawing their own rounded rectangles.
+- Every feature tab is one `TabScaffold`: a page header over one scrolling
+  detail pane. The header is `TitleBand.height` tall and the sidebar header
+  matches it, so their hairlines meet as one line across the whole window;
+  Quick search sits in the sidebar content below that line. The rail lives in
+  the shared sidebar — `TabRail` renders the
+  current tab's grouped `SourceRow`s there — so opening the sidebar widens the
+  context instead of covering the detail. A `SourceGroupHeader` carries the
+  count or the group action (Browse, Add); a detail opens with `DetailHeader`
+  — uppercase eyebrow, New York title, optional trailing reading (address,
+  score, temperature, diff stat) — followed by the item's cards and any
+  supporting panels. Home is the exception: it is the chat surface, and its
+  sidebar content is the session list.
 - Glass: on macOS 26+ the glass surfaces use the native Liquid Glass effect
   (`glassEffect`, which refracts/lenses the backdrop, not just blur+brighten).
-  `glassPanel()` backs both sidebars, the split-pane source rails, and the
-  dock with the clearer `.clear` glass variant, tinted by the charcoal token
-  (`#16171A` at 20% light / 75% dark) so it is smoky but still see-through;
-  `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, the floating
-  live-devices widget, and quick entry. Sheet windows keep
+  `glassPanel()` backs the sidebar and the dock with the clearer `.clear`
+  glass variant, tinted by the charcoal token
+  (`#16171A` at 15% light / 75% dark) so it is smoky but still see-through;
+  `glassSurface()` / `glassCapsule()` back tabs, the ⌘K palette, and quick
+  entry. Sheet windows keep
   `GlassWindowBackground` (`.behindWindow`) plus
   `.presentationBackground(.clear)`. On macOS 15–25 the same tokens fall back
   to `NSVisualEffectView` material, a thin white lift, one 0.6pt border, and a
   top-only specular stroke; Reduce Transparency forces the opaque card. Two
-  faint neutral light radials give the lens a backdrop. Sidebars slide over
-  the workspace.
+  faint neutral light radials give the lens a backdrop. The sidebar mounts as a
+  layout column (the workspace reflows); the live log remains a trailing
+  overlay.
 
 ### Type scale
 
 | Role | Size | Face |
 |---|---|---|
-| Display (empty state) | 30 | New York |
-| Title (tab pages) | 28 | New York |
-| Assistant H1 / H2 | 24 / 20 | New York |
-| Assistant H3 | 17 | SF Pro semibold |
-| Prose | 16 | New York |
-| Prompt / input | 15 | SF Pro |
-| UI default | 14 | SF Pro |
-| Code | 13 | SF Mono |
-| Labels, badges, kbd | 12 | SF Pro / SF Mono |
+| Display | 32 | New York |
+| Title (tab pages) | 22 | New York |
+| Assistant H1 / H2 | 26 / 22 | New York |
+| Assistant H3 | 18 | SF Pro semibold |
+| Prose | 17 | New York |
+| Prompt / input | 16 | SF Pro |
+| UI default | 15 | SF Pro |
+| Code | 14 / 13 | SF Mono |
+| Labels, badges, kbd | 13 / 12 | SF Pro / SF Mono |
+
+Page titles sit at 22pt so the item's 26pt detail header remains the hero.
 
 - One accent only. Amethyst marks live state, selection, the primary action,
   links, and focus. Status is carried by icon, label, fill weight, and
@@ -441,8 +461,12 @@ first two; there is no second or third hue.
 - Motion: `spring(0.34, 0.88)` for layout/dock, `spring(0.22, 0.90)` for tab
   selection, `spring(0.26, 0.84)` for overlays, 0.96 press scale at 0.10s.
   Every app animation routes through `Motion.enabled(_:reduce:)`, so Reduce
-  Motion makes them instant; the living mark, pulse dots, and shimmer also stop.
-  The command palette is deliberately unanimated — it is keyboard-initiated.
+  Motion makes them instant; the living mark stops. Status dots are static — a
+  repeating SwiftUI pulse forced a full-window AppKit drag-region pass every
+  frame and cost ~40% CPU while idle, so the live state is carried by the label
+  beside the dot instead. In-flight phase dots advance at 1 Hz, and the old
+  repeat-forever shimmer was removed for the same reason. The command palette is
+  deliberately unanimated — it is keyboard-initiated.
 
 ### Accessibility
 
@@ -451,9 +475,17 @@ first two; there is no second or third hue.
   (white in light, near-black in dark) at 6.86 / 7.73.
 - Inputs carry a 1pt `inputBorder` at 3.13:1 or better against both the field
   fill and the card (WCAG 1.4.11).
-- Every plain button and row gets a 2pt accent focus ring; `AprilButton` and
-  `ChromeIconButton` draw their own. Icon-only controls carry
-  `accessibilityLabel`; decorative dots are hidden from VoiceOver.
+- Every plain button and row gets a 2pt full-accent focus ring; `AprilButton`
+  and `ChromeIconButton` draw their own. Icon-only controls carry
+  `accessibilityLabel`; decorative dots are hidden from VoiceOver. Limb
+  reachability and MCP enablement use filled/hollow/dotted glyphs plus an
+  accessibility value, never colour alone; the selected rail row carries a 2pt
+  accent bar in addition to its tint.
+- Plain text actions keep a 24pt pointer target via `actionTarget()` (WCAG
+  2.5.8); the custom traffic lights are 24pt frames. Page, detail, card and
+  source-group titles carry `.isHeader` traits for the VoiceOver rotor; form
+  fields have stable labels, the palette results expose a selected trait, and
+  the telemetry sparkline carries a samples/latest/range summary.
 - Hover-only actions still exist for density, but each has a keyboard path:
   message actions are always visible; session and diff rows expose the same
   actions through a context menu.
@@ -474,8 +506,13 @@ Built and launched on macOS 27 with Swift 6.4.2 / CLT SDK 26.5:
   card, artifact sheet, all seven tabs, command palette, Quick Entry panel.
 - Live mode against `python3 -m april.cli.main --api`: `/healthz`, sessions,
   tools, MCP list, patterns, `/api/events` subscription; runtime pill flips
-  accent; Body shows the exact missing-route card with no fixture data.
+  accent; Body lists the mounted limbs and the registration form adds/removes
+  through `/api/body` (verified against a loopback HTTP limb: add → probe →
+  the agent's `body_read` sees it → delete).
 - Light and dark appearances rendered.
+- Sidebar reflow: on Body with the sidebar open the detail's scroll area starts
+  at x=333 (260pt sidebar + window edge); hiding the sidebar moved it to x=73,
+  and the sidebar hosted the Body rail ("LIMBS", "No limbs registered").
 
 Not verified in this environment:
 

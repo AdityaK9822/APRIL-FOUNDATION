@@ -46,7 +46,9 @@ extension Theme {
     static var primary: Color { accent }
     static var primaryForeground: Color { onAccent }
     static var border: Color { hairline }
-    static var ring: Color { accent.opacity(0.5) }
+    /// Full accent so the 2pt focus ring clears the 3:1 non-text bar on both
+    /// appearances; at 50% it measured 2.3:1 light / 2.6:1 dark.
+    static var ring: Color { accent }
 
     /// Glass tokens: a low white lift, a stronger active lift, one crisp edge
     /// and a soft specular. All respect light/dark through `adaptive`.
@@ -65,7 +67,7 @@ extension Theme {
     /// The one tint allowed on panel glass: a neutral charcoal that keeps the
     /// lens smoky without hiding the backdrop.
     static var glassCharcoal: Color {
-        adaptive(0x16171A, 0x16171A, lightAlpha: 0.20, darkAlpha: 0.75)
+        adaptive(0x16171A, 0x16171A, lightAlpha: 0.15, darkAlpha: 0.75)
     }
 }
 
@@ -83,11 +85,17 @@ enum Control {
     static let icon: CGFloat = 16
 }
 
+/// The title band above the workspace. The sidebar header is the same height,
+/// so their hairlines land on one line across the window.
+enum TitleBand {
+    static let height: CGFloat = 64
+}
+
 /// Role-based scale. Nothing below 12pt; icon glyphs size themselves from
 /// `Control.icon` or explicitly.
 enum Typeface {
     static let display = Font.system(size: 32, weight: .regular, design: .serif)
-    static let title = Font.system(size: 30, weight: .regular, design: .serif)
+    static let title = Font.system(size: 22, weight: .regular, design: .serif)
     static let assistantHeading = Font.system(size: 26, weight: .semibold, design: .serif)
     static let assistantSubheading = Font.system(size: 22, weight: .medium, design: .serif)
     static let h3 = Font.system(size: 18, weight: .semibold, design: .default)
@@ -105,7 +113,7 @@ enum Typeface {
     static let monoLineSpacing: CGFloat = 5
 
     /// Guard rail for the debug self-check: no text role under 12pt.
-    static let textSizes: [CGFloat] = [32, 30, 26, 22, 18, 17, 16, 15, 14, 13]
+    static let textSizes: [CGFloat] = [32, 26, 22, 18, 17, 16, 15, 14, 13]
 }
 
 enum Motion {
@@ -164,6 +172,12 @@ struct FocusRingModifier: ViewModifier {
 
 extension View {
     func focusRing() -> some View { modifier(FocusRingModifier()) }
+
+    /// Keeps a plain text action's pointer target at the 24pt minimum without
+    /// changing its visual weight (WCAG 2.5.8).
+    func actionTarget() -> some View {
+        frame(minHeight: 24).contentShape(Rectangle())
+    }
 }
 
 /// The 0.96 press on every interactive control.
@@ -251,37 +265,21 @@ struct Kbd: View {
     }
 }
 
-// MARK: - Pulsing status dot
+// MARK: - Status dot
 
+/// A static filled dot. It used to pulse on a `repeatForever` SwiftUI
+/// animation, which forced the window to redraw every frame just to recompute
+/// AppKit's draggable region (~40% CPU while idle in live mode). State is
+/// carried by the label beside it; the dot is a quiet marker.
 struct StatusDot: View {
     var color: Color = Theme.accent
-    var pulsing: Bool = true
     var size: CGFloat = 6
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     var body: some View {
         Circle()
             .fill(color)
             .frame(width: size, height: size)
-            .overlay(
-                Circle()
-                    .stroke(color.opacity(pulse ? 0 : 0.5), lineWidth: 1)
-                    .scaleEffect(pulse ? 3.2 : 1)
-            )
             .accessibilityHidden(true)
-            // 0 = stopped, 1 = animating, 2 = reduced motion
-            .task(id: pulsing ? (reduceMotion ? 2 : 1) : 0) {
-                guard pulsing, !reduceMotion else {
-                    pulse = false
-                    return
-                }
-                pulse = false
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
-                    pulse = true
-                }
-            }
     }
 }
 

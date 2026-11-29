@@ -38,18 +38,12 @@ struct TopDockBarView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 4) {
-                Button { app.configOpen = true } label: { runtimePill }
-                    .buttonStyle(TactileButtonStyle())
-                    .onHover { hoveringRuntime = $0 }
-                    .animation(Motion.fade, value: hoveringRuntime)
-                    .help("Runtime bridge")
-
-                ChromeIconButton(
-                    system: app.showLiveDevices ? "rectangle.on.rectangle" : "rectangle.dashed",
-                    help: "Live devices  ⌘⇧L",
-                    active: app.showLiveDevices
-                ) {
-                    withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.showLiveDevices.toggle() }
+                if app.runtime.isLive {
+                    Button { app.configOpen = true } label: { runtimePill }
+                        .buttonStyle(TactileButtonStyle())
+                        .onHover { hoveringRuntime = $0 }
+                        .animation(Motion.fade, value: hoveringRuntime)
+                        .help("Runtime bridge")
                 }
 
                 ChromeIconButton(
@@ -97,6 +91,7 @@ struct TopDockBarView: View {
                     Circle().fill(Theme.accent).frame(width: 4, height: 4)
                         .opacity(alertShown ? 1 : 0)
                         .offset(y: alertShown ? 0 : -6)
+                        .accessibilityHidden(true)
                 }
             }
             .foregroundStyle(selected ? Theme.ink : Theme.bodyText)
@@ -131,16 +126,24 @@ struct TopDockBarView: View {
         }
         .buttonStyle(TactileButtonStyle())
         .help("\(tab.title)  ⌘\(tab.shortcut)")
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(hasLiveDot(tab) ? activityValue(tab) : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func activityValue(_ tab: TopDockTab) -> String {
+        switch tab {
+        case .body: "limbs available"
+        case .tools: "tools available"
+        case .learning: "lessons available"
+        default: ""
+        }
     }
 
     private var runtimePill: some View {
         HStack(spacing: 6) {
-            StatusDot(
-                color: app.runtime.isLive ? Theme.accent : Theme.muted,
-                pulsing: app.runtime.isLive,
-                size: 5
-            )
-            Text(app.runtime.isLive ? "127.0.0.1:\(String(app.client.port))" : app.runtime.label)
+            StatusDot(color: Theme.accent, size: 5)
+            Text("127.0.0.1:\(String(app.client.port))")
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.bodyText)
                 .lineLimit(1)
@@ -205,7 +208,7 @@ private struct WindowControls: View {
             }
             .overlay(Circle().strokeBorder(Color.black.opacity(0.10), lineWidth: 1))
             .frame(width: 14, height: 14)
-            .frame(width: 20, height: 20)
+            .frame(width: 24, height: 24)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)

@@ -5,74 +5,55 @@ import UniformTypeIdentifiers
 
 // MARK: - Shared chrome
 
-struct FeatureScaffold<Content: View>: View {
+/// The page chrome every feature tab shares: a header over one scrolling
+/// detail pane. The matching rail lives in the app sidebar (`TabRail`).
+struct TabScaffold<Detail: View>: View {
     let title: String
     let subtitle: String
     var badge: String?
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                PageHeader(title: title, subtitle: subtitle, badge: badge)
-                content()
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 30)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-        }
-        .scrollIndicators(.hidden)
-    }
-}
-
-/// Native split: a fixed source rail and one focused, scrolling detail pane.
-struct SplitScaffold<Sidebar: View, Detail: View>: View {
-    let title: String
-    let subtitle: String
-    var badge: String?
-    @ViewBuilder var sidebar: () -> Sidebar
     @ViewBuilder var detail: () -> Detail
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: title, subtitle: subtitle, badge: badge)
                 .padding(.horizontal, 24)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+                .frame(height: TitleBand.height, alignment: .leading)
 
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 1)
+            Separator()
 
-            HStack(spacing: 0) {
-                sidebar()
-                    .frame(width: 260)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        detail()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    detail()
                 }
-                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
             }
+            .scrollIndicators(.hidden)
         }
     }
 }
 
-struct RouteMissingCard: View {
-    let route: String
-    let detail: String
+/// The current tab's rail, hosted in the shared sidebar.
+struct TabRail: View {
+    @Environment(AppState.self) private var app
 
     var body: some View {
-        Callout(
-            icon: "exclamationmark.triangle",
-            title: "Not wired",
-            code: route,
-            detail: detail
-        )
+        switch app.tab {
+        case .body:
+            BodyRail()
+        case .learning:
+            LearningRail()
+        case .workflows:
+            WorkflowsRail()
+        case .tools:
+            ToolsRail()
+        case .memory:
+            MemoryRail()
+        case .code:
+            CodeRail()
+        case .home:
+            EmptyView()
+        }
     }
 }
 
@@ -95,7 +76,6 @@ private struct PanelCard<Content: View>: View {
 
 struct BodyTabView: View {
     @Environment(AppState.self) private var app
-    @State private var selectedID: String?
     @State private var name = ""
     @State private var transport = "http"
     @State private var address = ""
@@ -104,11 +84,7 @@ struct BodyTabView: View {
     @State private var noticeIsError = false
 
     private var selectedDevice: ESP32DeviceNode? {
-        app.devices.first { $0.id == selectedID }
-    }
-
-    private var summary: String {
-        "\(app.devices.count) registered · \(app.devices.filter(\.online).count) online"
+        app.devices.first { $0.id == app.bodyPane }
     }
 
     private var canSubmit: Bool {
@@ -119,50 +95,16 @@ struct BodyTabView: View {
     }
 
     var body: some View {
-        SplitScaffold(
+        TabScaffold(
             title: "Body",
             subtitle: "Networked physical devices · april/body",
             badge: "READ / WRITE"
         ) {
-            SourceRail {
-                Text(summary)
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-
-                ForEach(app.devices) { device in
-                    SourceRow(selected: selectedID == device.id) {
-                        selectedID = device.id
-                    } content: {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(dotColor(device))
-                                .frame(width: 5, height: 5)
-                            Text(device.name)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(device.source == "registry" ? "added" : device.source)
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
-                }
-
-                if app.devices.isEmpty {
-                    Text("No limbs registered")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
-            }
-        } detail: {
-            registerCard
-
             if let device = selectedDevice {
+                DetailHeader(
+                    eyebrow: "Limb · \(device.kind)",
+                    title: device.name
+                )
                 DeviceCard(device: device)
                 connectionCard(device)
             } else {
@@ -170,16 +112,21 @@ struct BodyTabView: View {
                     icon: "cpu",
                     title: app.devices.isEmpty ? "No limbs yet" : "Select a limb",
                     detail: app.devices.isEmpty
-                        ? "Register the ESP32 above: HTTP needs the station IP the firmware prints, serial needs the USB tty. The agent sees a new limb through body_read on its next call — no restart."
-                        : "Pick a limb in the rail to read its telemetry or remove it."
+                        ? "Register the ESP32 below: HTTP needs the station IP the firmware prints, serial needs the USB tty. The agent sees a new limb through body_read on its next call — no restart."
+                        : "Pick a limb in the sidebar to read its telemetry or remove it."
                 )
             }
 
+            registerCard
             runtimeEvents
         }
         .task { await app.probeAllLimbs() }
-        .onAppear {
-            if selectedDevice == nil { selectedID = app.devices.first?.id }
+        .onChange(of: transport) { _, value in
+            guard value == "serial",
+                  address.isEmpty || address.hasPrefix("http"),
+                  let first = app.serialPorts.first
+            else { return }
+            address = first
         }
     }
 
@@ -200,6 +147,7 @@ struct BodyTabView: View {
                     .textFieldStyle(.plain)
                     .fieldStyle()
                     .frame(maxWidth: 220)
+                    .accessibilityLabel("Limb name")
 
                 Picker("Transport", selection: $transport) {
                     Text("HTTP").tag("http")
@@ -217,6 +165,7 @@ struct BodyTabView: View {
                 )
                 .textFieldStyle(.plain)
                 .fieldStyle()
+                .accessibilityLabel("Limb address")
 
                 AprilButton(
                     variant: .primary,
@@ -226,6 +175,51 @@ struct BodyTabView: View {
                     isDisabled: !canSubmit
                 ) {
                     Task { await register() }
+                }
+            }
+
+            if transport == "serial" {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(
+                            app.serialPorts.isEmpty
+                                ? "No USB tty detected — plug the board in, then refresh."
+                                : "Detected ports"
+                        )
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                        Spacer()
+                        Button("Refresh") {
+                            Task { await app.refreshLimbs() }
+                        }
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                        .focusRing().actionTarget()
+                        .disabled(!app.runtime.isLive)
+                    }
+                    ForEach(app.serialPorts, id: \.self) { port in
+                        Button {
+                            address = port
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "cable.connector")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text(port)
+                                    .font(Typeface.micro)
+                            }
+                            .foregroundStyle(Theme.bodyText)
+                            .padding(.horizontal, 8)
+                            .frame(height: Control.xs)
+                            .background(
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .fill(Theme.pill)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .focusRing().actionTarget()
+                        .help("Use \(port)")
+                    }
                 }
             }
 
@@ -261,10 +255,10 @@ struct BodyTabView: View {
         noticeIsError = false
         guard let added = app.devices.first(where: { $0.name == wanted }) else {
             notice = "Registered \(wanted)."
-            selectedID = app.devices.first?.id
+            app.bodyPane = app.devices.first?.id
             return
         }
-        selectedID = added.id
+        app.bodyPane = added.id
         notice = "Registered \(added.name). Probing…"
         await app.probeLimb(id: added.id)
         let online = app.devices.first { $0.id == added.id }?.online ?? false
@@ -295,7 +289,8 @@ struct BodyTabView: View {
                     variant: .outline,
                     size: .sm,
                     title: "Read now",
-                    systemImage: "arrow.clockwise"
+                    systemImage: "arrow.clockwise",
+                    isDisabled: !app.runtime.isLive
                 ) {
                     Task { await app.probeLimb(id: device.id) }
                 }
@@ -304,7 +299,8 @@ struct BodyTabView: View {
                         variant: .outline,
                         size: .sm,
                         title: "Remove",
-                        systemImage: "trash"
+                        systemImage: "trash",
+                        isDisabled: !app.runtime.isLive
                     ) {
                         Task { await remove(device) }
                     }
@@ -320,7 +316,7 @@ struct BodyTabView: View {
 
             if !device.telemetry.isEmpty {
                 Text(device.telemetry)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(Theme.bodyText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,14 +339,9 @@ struct BodyTabView: View {
             noticeIsError = true
             return
         }
-        if selectedID == device.id { selectedID = app.devices.first?.id }
+        if app.bodyPane == device.id { app.bodyPane = app.devices.first?.id }
         notice = "Removed \(device.name)."
         noticeIsError = false
-    }
-
-    private func dotColor(_ device: ESP32DeviceNode) -> Color {
-        guard device.checked else { return Theme.muted.opacity(0.4) }
-        return device.online ? Theme.accent : Theme.muted
     }
 
     private var runtimeEvents: some View {
@@ -400,10 +391,11 @@ private struct DeviceCard: View {
     var body: some View {
         Card {
             HStack(spacing: 6) {
-                StatusDot(color: device.online ? Theme.accent : Theme.muted, pulsing: device.online, size: 5)
-                Text(device.name)
-                    .font(Typeface.metaStrong)
-                Text(device.online ? "online" : "offline")
+                StatusDot(
+                    color: device.online ? Theme.accent : Theme.muted,
+                    size: 5
+                )
+                Text(device.checked ? (device.online ? "online" : "offline") : "not probed")
                     .font(Typeface.micro)
                     .foregroundStyle(device.online ? Theme.accent : Theme.muted)
                     .lineLimit(1)
@@ -449,7 +441,7 @@ private struct DeviceCard: View {
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
-                    .focusRing()
+                    .focusRing().actionTarget()
                 Spacer()
                 Text("telemetry")
                     .font(Typeface.micro)
@@ -460,11 +452,83 @@ private struct DeviceCard: View {
     }
 }
 
+/// The Body rail, hosted in the shared sidebar.
+struct BodyRail: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SourceGroupHeader(text: "Limbs") {
+                Text("\(app.devices.filter(\.online).count)/\(app.devices.count) online")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            }
+
+            ForEach(app.devices) { device in
+                SourceRow(
+                    selected: app.bodyPane == device.id,
+                    accessibilityValue: statusText(device)
+                ) {
+                    app.bodyPane = device.id
+                } content: {
+                    HStack(spacing: 7) {
+                        Image(systemName: statusSymbol(device))
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(dotColor(device))
+                            .frame(width: 9)
+                            .accessibilityHidden(true)
+                        Text(device.name)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(device.source == "registry" ? "added" : device.source)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+
+            if app.devices.isEmpty {
+                Text("No limbs registered")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+            }
+        }
+        .onAppear(perform: selectFirst)
+        .onChange(of: app.devices.count) { _, _ in selectFirst() }
+    }
+
+    private func selectFirst() {
+        if app.bodyPane == nil || !app.devices.contains(where: { $0.id == app.bodyPane }) {
+            app.bodyPane = app.devices.first?.id
+        }
+    }
+
+    private func dotColor(_ device: ESP32DeviceNode) -> Color {
+        guard device.checked else { return Theme.muted.opacity(0.4) }
+        return device.online ? Theme.accent : Theme.muted
+    }
+
+    /// Filled/hollow/dotted rather than a colour-only dot, so reachability
+    /// survives a colour deficiency.
+    private func statusSymbol(_ device: ESP32DeviceNode) -> String {
+        guard device.checked else { return "circle.dotted" }
+        return device.online ? "circle.fill" : "circle"
+    }
+
+    private func statusText(_ device: ESP32DeviceNode) -> String {
+        guard device.checked else { return "not probed" }
+        return device.online ? "online" : "offline"
+    }
+}
+
 // MARK: - Learning
 
 struct LearningTabView: View {
     @Environment(AppState.self) private var app
-    @State private var selection: LearningSelection? = .chats
     @State private var sessionChoice: String?
     @State private var sessionNote: String?
     @State private var sending = false
@@ -472,59 +536,17 @@ struct LearningTabView: View {
     @State private var reflectionRunning = false
     private let stages = ["Propose", "Validate", "Evaluate", "Commit"]
 
-    private enum LearningSelection: Hashable {
-        case chats
-        case data
-        case reflections
-        case lesson(UUID)
-    }
-
     private var selectedLesson: LessonItem? {
-        guard case .lesson(let id) = selection else { return nil }
+        guard case .lesson(let id) = app.learningPane else { return nil }
         return app.lessons.first { $0.id == id }
     }
 
     var body: some View {
-        SplitScaffold(
+        TabScaffold(
             title: "Learning",
             subtitle: "april/learning · propose, validate, evaluate, commit"
         ) {
-            SourceRail {
-                SourceGroupLabel(text: "Intake")
-                intakeRow(.chats, icon: "bubble.left.and.bubble.right", title: "Selected chats")
-                intakeRow(.data, icon: "doc.badge.arrow.up", title: "Data → workflow")
-                intakeRow(.reflections, icon: "lightbulb", title: "Reflections")
-
-                HStack(spacing: 6) {
-                    SourceGroupLabel(text: "Lessons")
-                    Spacer()
-                    Text("\(app.lessons.count)")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.trailing, 10)
-                        .padding(.top, 12)
-                }
-
-                ForEach(app.lessons) { lesson in
-                    SourceRow(selected: selection == .lesson(lesson.id)) {
-                        selection = .lesson(lesson.id)
-                    } content: {
-                        HStack(spacing: 8) {
-                            Text(lesson.cue)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(String(format: "%.2f", lesson.score))
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.accent)
-                        }
-                    }
-                }
-                if app.lessons.isEmpty { lessonsEmpty }
-            }
-        } detail: {
-            switch selection {
+            switch app.learningPane {
             case .chats, nil:
                 sessionIntake
             case .data:
@@ -547,134 +569,96 @@ struct LearningTabView: View {
         }
     }
 
-    private func intakeRow(_ value: LearningSelection, icon: String, title: String) -> some View {
-        SourceRow(selected: selection == value) {
-            selection = value
-        } content: {
-            HStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle(selection == value ? Theme.accent : Theme.muted)
-                    .frame(width: 14)
-                Text(title)
-                    .font(Typeface.meta)
-                    .foregroundStyle(Theme.bodyText)
-                    .lineLimit(1)
-                Spacer()
-            }
-        }
-    }
-
-    private var lessonsEmpty: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: "graduationcap")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.accent)
-            Text("No lessons yet")
-                .font(Typeface.metaMedium)
-                .foregroundStyle(Theme.bodyText)
-            Text("Admitted evidence writes lessons here — the cue, its evidence, and the action to reuse.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                .fill(Theme.pill)
-        )
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
-    }
-
     private var sessionIntake: some View {
-        PanelCard(title: "Learn from chats", trailing: "INTAKE") {
-            Text("Pick a recorded chat. A judge decides whether it teaches a reusable pattern, then the learn targets run. Nothing learns passively unless the toggle below is on.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(eyebrow: "Intake · chats", title: "Learn from chats")
+            Card {
+                Text("Pick a recorded chat. A judge decides whether it teaches a reusable pattern, then the learn targets run. Nothing learns passively unless the toggle below is on.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            if app.savedSessions.isEmpty {
-                EmptyState(
-                    icon: "bubble.left.and.bubble.right",
-                    title: "No recorded chats",
-                    detail: "Sessions appear here after their first turn."
-                )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(app.savedSessions.prefix(6))) { session in
-                        Button {
-                            sessionChoice = sessionChoice == session.id ? nil : session.id
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: sessionChoice == session.id ? "largecircle.fill.circle" : "circle")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(sessionChoice == session.id ? Theme.accent : Theme.muted)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(session.title)
-                                        .font(Typeface.meta)
-                                        .foregroundStyle(Theme.bodyText)
-                                        .lineLimit(1)
-                                    Text("\(session.messageCount) messages")
-                                        .font(Typeface.micro)
-                                        .foregroundStyle(Theme.muted)
+                if app.savedSessions.isEmpty {
+                    EmptyState(
+                        icon: "bubble.left.and.bubble.right",
+                        title: "No recorded chats",
+                        detail: "Sessions appear here after their first turn."
+                    )
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(app.savedSessions.prefix(6))) { session in
+                            Button {
+                                sessionChoice = sessionChoice == session.id ? nil : session.id
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: sessionChoice == session.id ? "largecircle.fill.circle" : "circle")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(sessionChoice == session.id ? Theme.accent : Theme.muted)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(session.title)
+                                            .font(Typeface.meta)
+                                            .foregroundStyle(Theme.bodyText)
+                                            .lineLimit(1)
+                                        Text("\(session.messageCount) messages")
+                                            .font(Typeface.micro)
+                                            .foregroundStyle(Theme.muted)
+                                    }
+                                    Spacer()
+                                    if session.pinned {
+                                        Image(systemName: "pin.fill")
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(Theme.accent)
+                                    }
                                 }
-                                Spacer()
-                                if session.pinned {
-                                    Image(systemName: "pin.fill")
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(Theme.accent)
-                                }
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.vertical, 7)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                            .accessibilityAddTraits(sessionChoice == session.id ? .isSelected : [])
+                            if session.id != app.savedSessions.prefix(6).last?.id {
+                                Separator(color: Theme.hairline.opacity(0.6))
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .focusRing()
-                        .accessibilityAddTraits(sessionChoice == session.id ? .isSelected : [])
-                        if session.id != app.savedSessions.prefix(6).last?.id {
-                            Separator(color: Theme.hairline.opacity(0.6))
+                    }
+
+                    HStack(spacing: 10) {
+                        AprilButton(
+                            variant: .primary,
+                            size: .sm,
+                            title: sending ? "Judging…" : "Send to learning",
+                            isDisabled: sending || sessionChoice == nil || !app.runtime.isLive
+                        ) {
+                            Task { await sendSession() }
+                        }
+                        if let sessionNote {
+                            Text(sessionNote)
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(2)
                         }
                     }
                 }
 
-                HStack(spacing: 10) {
-                    AprilButton(
-                        variant: .primary,
-                        size: .sm,
-                        title: sending ? "Judging…" : "Send to learning",
-                        isDisabled: sending || sessionChoice == nil || !app.runtime.isLive
-                    ) {
-                        Task { await sendSession() }
-                    }
-                    if let sessionNote {
-                        Text(sessionNote)
+                Toggle(isOn: Binding(
+                    get: { app.passiveLearning },
+                    set: { app.setPassiveLearning($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Learn in the background")
+                            .font(Typeface.ui)
+                            .foregroundStyle(Theme.bodyText)
+                        Text("When on, admitted turns learn automatically. Off by default — learning is never silent.")
                             .font(Typeface.micro)
                             .foregroundStyle(Theme.muted)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .toggleStyle(.switch)
+                .disabled(!app.runtime.isLive)
+                .opacity(app.runtime.isLive ? 1 : 0.5)
+                .accessibilityLabel("Passive learning")
             }
-
-            Toggle(isOn: Binding(
-                get: { app.passiveLearning },
-                set: { app.setPassiveLearning($0) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Learn in the background")
-                        .font(Typeface.ui)
-                        .foregroundStyle(Theme.bodyText)
-                    Text("When on, admitted turns learn automatically. Off by default — learning is never silent.")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .disabled(!app.runtime.isLive)
-            .opacity(app.runtime.isLive ? 1 : 0.5)
-            .accessibilityLabel("Passive learning")
         }
     }
 
@@ -711,20 +695,24 @@ struct LearningTabView: View {
     }
 
     private func lessonDetail(_ lesson: LessonItem) -> some View {
-        PanelCard(title: lesson.cue, trailing: String(format: "%.2f", lesson.score)) {
-            HStack(spacing: 6) {
-                Badge(text: lesson.target, variant: .primary)
-                Spacer()
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(
+                eyebrow: "Lesson · \(lesson.target)",
+                title: lesson.cue,
+                trailing: String(format: "%.2f", lesson.score)
+            )
+            Card {
+                Text(lesson.evidence)
+                    .font(Typeface.ui)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Separator(color: Theme.hairline.opacity(0.6))
+                Text(lesson.action)
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.bodyText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
-            Text(lesson.evidence)
-                .font(Typeface.ui)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(lesson.action)
-                .font(Typeface.meta)
-                .foregroundStyle(Theme.bodyText)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
         }
     }
 
@@ -747,25 +735,28 @@ struct LearningTabView: View {
     }
 
     private var reflectionIntake: some View {
-        PanelCard(title: "Learn from reflections", trailing: "INTAKE") {
-            Text("Thinking traces captured from past turns. The judge admits only traces that show a reusable pattern, then the learn targets run.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                AprilButton(
-                    variant: .outline,
-                    size: .sm,
-                    title: reflectionRunning ? "Judging…" : "Send reflections",
-                    isDisabled: reflectionRunning
-                ) {
-                    Task { await sendReflections() }
-                }
-                if let reflectionNote {
-                    Text(reflectionNote)
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(2)
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(eyebrow: "Intake · reflections", title: "Learn from reflections")
+            Card {
+                Text("Thinking traces captured from past turns. The judge admits only traces that show a reusable pattern, then the learn targets run.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    AprilButton(
+                        variant: .outline,
+                        size: .sm,
+                        title: reflectionRunning ? "Judging…" : "Send reflections",
+                        isDisabled: reflectionRunning
+                    ) {
+                        Task { await sendReflections() }
+                    }
+                    if let reflectionNote {
+                        Text(reflectionNote)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
                 }
             }
         }
@@ -785,6 +776,91 @@ struct LearningTabView: View {
         reflectionRunning = true
         defer { reflectionRunning = false }
         reflectionNote = await app.learnFromReflections()
+    }
+}
+
+/// The Learning rail, hosted in the shared sidebar.
+struct LearningRail: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SourceGroupLabel(text: "Intake")
+            intakeRow(.chats, icon: "bubble.left.and.bubble.right", title: "Selected chats")
+            intakeRow(.data, icon: "doc.badge.arrow.up", title: "Data → workflow")
+            intakeRow(.reflections, icon: "lightbulb", title: "Reflections")
+
+            SourceGroupHeader(text: "Lessons") {
+                Text("\(app.lessons.count)")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            }
+
+            ForEach(app.lessons) { lesson in
+                SourceRow(selected: app.learningPane == .lesson(lesson.id)) {
+                    app.learningPane = .lesson(lesson.id)
+                } content: {
+                    HStack(spacing: 8) {
+                        Text(lesson.cue)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.2f", lesson.score))
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+            }
+            if app.lessons.isEmpty { lessonsEmpty }
+        }
+        .onAppear {
+            if case .lesson(let id) = app.learningPane,
+               !app.lessons.contains(where: { $0.id == id }) {
+                app.learningPane = .chats
+            }
+        }
+    }
+
+    private func intakeRow(_ value: LearningPane, icon: String, title: String) -> some View {
+        SourceRow(selected: app.learningPane == value) {
+            app.learningPane = value
+        } content: {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(app.learningPane == value ? Theme.accent : Theme.muted)
+                    .frame(width: 14)
+                Text(title)
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.bodyText)
+                    .lineLimit(1)
+                Spacer()
+            }
+        }
+    }
+
+    private var lessonsEmpty: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: "graduationcap")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Theme.accent)
+            Text("No lessons yet")
+                .font(Typeface.metaMedium)
+                .foregroundStyle(Theme.bodyText)
+            Text("Admitted evidence writes lessons here — the cue, its evidence, and the action to reuse.")
+                .font(Typeface.micro)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                .fill(Theme.pill)
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
     }
 }
 
@@ -810,69 +886,57 @@ private struct LearnFromDataCard: View {
     }()
 
     var body: some View {
-        PanelCard(title: "Learn from data", trailing: "INTAKE") {
-            Text("Paste data or load a document. The model authors a workflow from it, the engine refines it, and the lesson goes to the library.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button("Choose file…") { importing = true }
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.accent)
-                    .buttonStyle(.plain)
-                    .focusRing()
-                    .accessibilityLabel("Choose a document to learn from")
-                Text("Markdown, text, CSV, JSON, PDF, RTF")
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(eyebrow: "Intake · data", title: "Learn from data")
+            Card {
+                Text("Load a document. The model authors a workflow from it, the engine refines it, and the lesson goes to the library.")
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.muted)
-                Spacer()
-                if let loadedFile {
-                    Text(loadedFile)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    Button("Choose file…") { importing = true }
                         .font(Typeface.micro)
-                        .foregroundStyle(Theme.bodyText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-
-            TextField("Workflow title (optional)", text: $titleInput)
-                .textFieldStyle(.plain)
-                .font(Typeface.ui)
-                .foregroundStyle(Theme.ink)
-                .accessibilityLabel("Workflow title")
-                .fieldStyle()
-
-            TextEditor(text: $dataInput)
-                .font(Typeface.mono)
-                .foregroundStyle(Theme.ink)
-                .frame(minHeight: 110)
-                .padding(8)
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(Theme.pill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
-                )
-                .accessibilityLabel("Data to learn from")
-
-            HStack(spacing: 10) {
-                AprilButton(
-                    variant: .primary,
-                    size: .sm,
-                    title: submitting ? "Authoring…" : "Send to learning",
-                    isDisabled: submitting
-                        || dataInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ) {
-                    Task { await submit() }
-                }
-                if let note {
-                    Text(note)
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                        .focusRing().actionTarget()
+                        .accessibilityLabel("Choose a document to learn from")
+                    Text("Markdown, text, CSV, JSON, PDF, RTF")
                         .font(Typeface.micro)
                         .foregroundStyle(Theme.muted)
-                        .lineLimit(2)
+                    Spacer()
+                    if let loadedFile {
+                        Text(loadedFile)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+
+                TextField("Workflow title (optional)", text: $titleInput)
+                    .textFieldStyle(.plain)
+                    .font(Typeface.ui)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Workflow title")
+                    .fieldStyle()
+
+                HStack(spacing: 10) {
+                    AprilButton(
+                        variant: .primary,
+                        size: .sm,
+                        title: submitting ? "Authoring…" : "Send to learning",
+                        isDisabled: submitting
+                            || dataInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        Task { await submit() }
+                    }
+                    if let note {
+                        Text(note)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
                 }
             }
         }
@@ -958,59 +1022,47 @@ private struct LearnFromDataCard: View {
 
 struct WorkflowsTabView: View {
     @Environment(AppState.self) private var app
-    @State private var selectedID: UUID?
 
     private var selectedWorkflow: AIWorkflow? {
-        app.workflows.first { $0.id == selectedID }
+        guard case .pipeline(let id) = app.workflowPane else { return nil }
+        return app.workflows.first { $0.id == id }
     }
 
     var body: some View {
-        SplitScaffold(
+        TabScaffold(
             title: "Workflows",
-            subtitle: "Pipelines, subagents, and routines",
+            subtitle: "Workflows, subagents, and routines",
             badge: "PREVIEW"
         ) {
-            SourceRail {
-                SourceGroupLabel(text: "Pipelines")
-                ForEach(app.workflows) { workflow in
-                    SourceRow(selected: selectedID == workflow.id) {
-                        selectedID = workflow.id
-                    } content: {
-                        HStack(spacing: 8) {
-                            Text(workflow.name)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(workflow.mode)
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
+            switch app.workflowPane {
+            case .intake, nil:
+                LearnFromDataCard()
+            case .pipeline:
+                if let workflow = selectedWorkflow {
+                    DetailHeader(
+                        eyebrow: "Workflow · \(workflow.mode)",
+                        title: workflow.name,
+                        trailing: "preview"
+                    )
+                    workflowCard(workflow)
+                } else {
+                    EmptyState(
+                        icon: "arrow.triangle.branch",
+                        title: "No workflows loaded",
+                        detail: "Workflows appear in the sidebar once the runtime exposes them."
+                    )
                 }
-                if app.workflows.isEmpty {
-                    Text("No pipelines loaded")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
-            }
-        } detail: {
-            LearnFromDataCard()
-            if let workflow = selectedWorkflow {
-                workflowDetail(workflow)
-            } else {
-                EmptyState(icon: "arrow.triangle.branch", title: "No workflows loaded")
             }
         }
         .onAppear {
-            if selectedWorkflow == nil { selectedID = app.workflows.first?.id }
+            if app.workflowPane == nil {
+                app.workflowPane = app.workflows.first.map { .pipeline($0.id) } ?? .intake
+            }
         }
     }
 
-    private func workflowDetail(_ workflow: AIWorkflow) -> some View {
-        PanelCard(title: workflow.name, trailing: workflow.mode) {
+    private func workflowCard(_ workflow: AIWorkflow) -> some View {
+        Card {
             Text(workflow.summary)
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.muted)
@@ -1057,9 +1109,9 @@ struct WorkflowsTabView: View {
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
-                    .focusRing()
+                    .focusRing().actionTarget()
                 Spacer()
-                Text("no runner")
+                Text("not runnable yet")
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.muted)
             }
@@ -1068,53 +1120,253 @@ struct WorkflowsTabView: View {
 
 }
 
+/// The Workflows rail, hosted in the shared sidebar.
+struct WorkflowsRail: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SourceGroupLabel(text: "Intake")
+            SourceRow(selected: app.workflowPane == .intake) {
+                app.workflowPane = .intake
+            } content: {
+                HStack(spacing: 7) {
+                    Image(systemName: "doc.badge.arrow.up")
+                        .font(.system(size: 12))
+                        .foregroundStyle(app.workflowPane == .intake ? Theme.accent : Theme.muted)
+                        .frame(width: 14)
+                    Text("Data → workflow")
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(1)
+                    Spacer()
+                }
+            }
+
+            SourceGroupHeader(text: "Workflows") {
+                Text("\(app.workflows.count)")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            }
+
+            ForEach(app.workflows) { workflow in
+                SourceRow(selected: app.workflowPane == .pipeline(workflow.id)) {
+                    app.workflowPane = .pipeline(workflow.id)
+                } content: {
+                    HStack(spacing: 8) {
+                        Text(workflow.name)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(workflow.mode)
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            if app.workflows.isEmpty {
+                Text("No workflows loaded")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+        }
+        .onAppear(perform: selectDefault)
+        .onChange(of: app.workflows.count) { _, _ in selectDefault() }
+    }
+
+    private func selectDefault() {
+        switch app.workflowPane {
+        case .intake:
+            break
+        case .pipeline(let id) where app.workflows.contains(where: { $0.id == id }):
+            break
+        default:
+            app.workflowPane = app.workflows.first.map { .pipeline($0.id) } ?? .intake
+        }
+    }
+}
+
 // MARK: - Tools & MCP
 
 struct ToolsTabView: View {
     @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var testResult: [String: String] = [:]
-    @State private var skillsExpanded = false
-    @State private var skillsBrowseOpen = false
     @State private var skillText: String?
-    @State private var selection: ToolsSelection?
-
-    private enum ToolsSelection: Hashable {
-        case tool(String)
-        case skill(String)
-        case server(String)
-    }
+    @State private var skillLoading = false
+    @State private var skillFailed = false
 
     var body: some View {
-        SplitScaffold(
+        TabScaffold(
             title: "Tools & MCP",
             subtitle: "Registry, skills, plugins, hooks · april/tools"
         ) {
-            sidebar
-        } detail: {
             detail
         }
-        .sheet(isPresented: $skillsBrowseOpen) {
-            SkillsBrowseSheet().environment(app)
-        }
         .onAppear(perform: selectDefault)
-        .task(id: selection) {
-            guard app.runtime.isLive, case .skill(let name) = selection else {
+        .task(id: app.toolPane) {
+            guard app.runtime.isLive, case .skill(let name) = app.toolPane else {
                 skillText = nil
+                skillLoading = false
+                skillFailed = false
                 return
             }
             skillText = nil
-            skillText = try? await app.client.fetchSkillText(name: name)
+            skillLoading = true
+            skillFailed = false
+            defer { skillLoading = false }
+            do {
+                skillText = try await app.client.fetchSkillText(name: name)
+            } catch {
+                skillFailed = true
+            }
         }
     }
 
-    private var sidebar: some View {
-        SourceRail {
+    @ViewBuilder
+    private var detail: some View {
+        switch app.toolPane {
+        case .tool(let name):
+            if let tool = app.tools.first(where: { $0.name == name }) {
+                DetailHeader(eyebrow: "Builtin tool", title: tool.name)
+                Text(tool.description)
+                    .font(Typeface.ui)
+                    .foregroundStyle(Theme.bodyText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 820, alignment: .leading)
+            }
+        case .skill(let name):
+            if let skill = app.skills.first(where: { $0.name == name }) {
+                DetailHeader(eyebrow: "Skill · \(skill.scope)", title: skill.name)
+                if let skillText {
+                    Card(padding: 20, spacing: 0) {
+                        MarkdownView(text: skillText, measure: nil)
+                    }
+                } else {
+                    Text(skill.description)
+                        .font(Typeface.ui)
+                        .foregroundStyle(Theme.bodyText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 820, alignment: .leading)
+                    if skillLoading {
+                        Text("Loading full skill text…")
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    } else if skillFailed {
+                        Text("Full skill text unavailable.")
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                Text("Loaded through load_skill when a request matches. Only the skills in the sidebar are discovered in this workspace.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .server(let id):
+            if let server = app.mcpServers.first(where: { $0.id == id }) {
+                DetailHeader(eyebrow: "MCP server", title: server.name)
+                HStack(spacing: 6) {
+                    Badge(text: server.transport, variant: .muted)
+                    Badge(text: server.enabled ? "enabled" : "disabled", variant: server.enabled ? .primary : .muted)
+                }
+                Text(server.command.isEmpty ? server.url : server.command)
+                    .font(Typeface.mono)
+                    .foregroundStyle(Theme.bodyText)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+
+                if app.runtime.isLive {
+                    HStack(spacing: 12) {
+                        Button("Test") { test(server) }
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                        Button("Delete") { delete(server) }
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                    }
+                    if let result = testResult[server.id] {
+                        Text(result)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Text("The registry is file-backed. Testing or deleting does not spawn or connect a server.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case nil:
+            EmptyState(
+                icon: "wrench.and.screwdriver",
+                title: "Select a tool, skill, or server",
+                detail: nil
+            )
+        }
+    }
+
+    private func selectDefault() {
+        guard app.toolPane == nil else { return }
+        if let tool = app.tools.first {
+            app.toolPane = .tool(tool.name)
+        } else if let skill = app.skills.first {
+            app.toolPane = .skill(skill.name)
+        } else if let server = app.mcpServers.first {
+            app.toolPane = .server(server.id)
+        }
+    }
+
+    private func test(_ server: MCPServerItem) {
+        Task {
+            do {
+                testResult[server.id] = try await app.client.testMCP(id: server.id)
+            } catch {
+                testResult[server.id] = error.localizedDescription
+            }
+        }
+    }
+
+    private func delete(_ server: MCPServerItem) {
+        Task {
+            do {
+                try await app.client.deleteMCP(id: server.id)
+                app.mcpServers = try await app.client.fetchMCP()
+                testResult[server.id] = nil
+                app.toolPane = nil
+                selectDefault()
+            } catch {
+                testResult[server.id] = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// The Tools rail, hosted in the shared sidebar.
+struct ToolsRail: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var skillsExpanded = false
+    @State private var skillsBrowseOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
             if !app.tools.isEmpty {
-                SourceGroupLabel(text: "Builtin tools")
+                SourceGroupHeader(text: "Builtin tools") {
+                    Text("\(app.tools.count)")
+                        .font(Typeface.micro)
+                        .foregroundStyle(Theme.muted)
+                }
                 ForEach(app.tools) { tool in
-                    SourceRow(selected: selection == .tool(tool.name)) {
-                        selection = .tool(tool.name)
+                    SourceRow(selected: app.toolPane == .tool(tool.name)) {
+                        app.toolPane = .tool(tool.name)
                     } content: {
                         HStack(spacing: 7) {
                             Image(systemName: "wrench")
@@ -1131,21 +1383,17 @@ struct ToolsTabView: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                SourceGroupLabel(text: "Skills")
-                Spacer()
+            SourceGroupHeader(text: "Skills") {
                 Button("Browse") { skillsBrowseOpen = true }
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
-                    .focusRing()
-                    .padding(.trailing, 10)
-                    .padding(.top, 12)
+                    .focusRing().actionTarget()
             }
 
             ForEach(skillsExpanded ? app.skills : Array(app.skills.prefix(5))) { skill in
-                SourceRow(selected: selection == .skill(skill.name)) {
-                    selection = .skill(skill.name)
+                SourceRow(selected: app.toolPane == .skill(skill.name)) {
+                    app.toolPane = .skill(skill.name)
                 } content: {
                     HStack(spacing: 7) {
                         Image(systemName: "book.closed")
@@ -1175,33 +1423,34 @@ struct ToolsTabView: View {
                 .font(Typeface.micro)
                 .foregroundStyle(Theme.accent)
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
             }
 
-            HStack(spacing: 6) {
-                SourceGroupLabel(text: "MCP servers")
-                Spacer()
+            SourceGroupHeader(text: "MCP servers") {
                 if app.runtime.isLive {
                     Button("Add") { app.mcpAddOpen = true }
                         .font(Typeface.micro)
                         .foregroundStyle(Theme.accent)
                         .buttonStyle(.plain)
-                        .focusRing()
-                        .padding(.trailing, 10)
-                        .padding(.top, 12)
+                        .focusRing().actionTarget()
                 }
             }
 
             ForEach(app.mcpServers) { server in
-                SourceRow(selected: selection == .server(server.id)) {
-                    selection = .server(server.id)
+                SourceRow(
+                    selected: app.toolPane == .server(server.id),
+                    accessibilityValue: server.enabled ? "enabled" : "disabled"
+                ) {
+                    app.toolPane = .server(server.id)
                 } content: {
                     HStack(spacing: 7) {
-                        Circle()
-                            .fill(server.enabled ? Theme.accent : Theme.muted)
-                            .frame(width: 5, height: 5)
+                        Image(systemName: server.enabled ? "circle.fill" : "circle")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(server.enabled ? Theme.accent : Theme.muted)
+                            .frame(width: 9)
+                            .accessibilityHidden(true)
                         Text(server.name)
                             .font(Typeface.meta)
                             .foregroundStyle(Theme.bodyText)
@@ -1223,128 +1472,20 @@ struct ToolsTabView: View {
                     .padding(.vertical, 8)
             }
         }
-    }
-
-    @ViewBuilder
-    private var detail: some View {
-        switch selection {
-        case .tool(let name):
-            if let tool = app.tools.first(where: { $0.name == name }) {
-                detailHeader(tool.name, eyebrow: "Builtin tool")
-                Text(tool.description)
-                    .font(Typeface.ui)
-                    .foregroundStyle(Theme.bodyText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 820, alignment: .leading)
-            }
-        case .skill(let name):
-            if let skill = app.skills.first(where: { $0.name == name }) {
-                detailHeader(skill.name, eyebrow: "Skill · \(skill.scope)")
-                if let skillText {
-                    Card(padding: 20, spacing: 0) {
-                        MarkdownView(text: skillText, measure: nil)
-                    }
-                } else {
-                    Text(skill.description)
-                        .font(Typeface.ui)
-                        .foregroundStyle(Theme.bodyText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 820, alignment: .leading)
-                }
-                Text("Loaded through load_skill when a request matches. Only the skills in the rail are discovered in this workspace.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .server(let id):
-            if let server = app.mcpServers.first(where: { $0.id == id }) {
-                detailHeader(server.name, eyebrow: "MCP server")
-                HStack(spacing: 6) {
-                    Badge(text: server.transport, variant: .muted)
-                    Badge(text: server.enabled ? "enabled" : "disabled", variant: server.enabled ? .primary : .muted)
-                }
-                Text(server.command.isEmpty ? server.url : server.command)
-                    .font(Typeface.mono)
-                    .foregroundStyle(Theme.bodyText)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-
-                if app.runtime.isLive {
-                    HStack(spacing: 12) {
-                        Button("Test") { test(server) }
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.accent)
-                            .buttonStyle(.plain)
-                            .focusRing()
-                        Button("Delete") { delete(server) }
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.muted)
-                            .buttonStyle(.plain)
-                            .focusRing()
-                    }
-                    if let result = testResult[server.id] {
-                        Text(result)
-                            .font(Typeface.meta)
-                            .foregroundStyle(Theme.bodyText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Text("The registry is file-backed. Testing or deleting does not spawn or connect a server.")
-                    .font(Typeface.micro)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case nil:
-            EmptyState(
-                icon: "wrench.and.screwdriver",
-                title: "Select a tool, skill, or server",
-                detail: nil
-            )
+        .sheet(isPresented: $skillsBrowseOpen) {
+            SkillsBrowseSheet().environment(app)
         }
-    }
-
-    private func detailHeader(_ title: String, eyebrow: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            MicroLabel(text: eyebrow)
-            Text(title)
-                .font(Typeface.assistantHeading)
-                .foregroundStyle(Theme.ink)
-        }
+        .onAppear(perform: selectDefault)
     }
 
     private func selectDefault() {
-        guard selection == nil else { return }
+        guard app.toolPane == nil else { return }
         if let tool = app.tools.first {
-            selection = .tool(tool.name)
+            app.toolPane = .tool(tool.name)
         } else if let skill = app.skills.first {
-            selection = .skill(skill.name)
+            app.toolPane = .skill(skill.name)
         } else if let server = app.mcpServers.first {
-            selection = .server(server.id)
-        }
-    }
-
-    private func test(_ server: MCPServerItem) {
-        Task {
-            do {
-                testResult[server.id] = try await app.client.testMCP(id: server.id)
-            } catch {
-                testResult[server.id] = error.localizedDescription
-            }
-        }
-    }
-
-    private func delete(_ server: MCPServerItem) {
-        Task {
-            do {
-                try await app.client.deleteMCP(id: server.id)
-                app.mcpServers = try await app.client.fetchMCP()
-                testResult[server.id] = nil
-                selection = nil
-                selectDefault()
-            } catch {
-                testResult[server.id] = error.localizedDescription
-            }
+            app.toolPane = .server(server.id)
         }
     }
 }
@@ -1354,13 +1495,6 @@ struct ToolsTabView: View {
 struct MemoryTabView: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var query = ""
-    @State private var selection: MemorySelection? = .profile
-
-    private enum MemorySelection: Hashable {
-        case profile
-        case pattern(Int)
-    }
 
     private let traits: [(String, WritableKeyPath<OceanVector, Int>)] = [
         ("Openness", \.openness),
@@ -1370,78 +1504,12 @@ struct MemoryTabView: View {
         ("Neuroticism", \.neuroticism)
     ]
 
-    private var filteredPatterns: [MemoryPattern] {
-        guard !query.isEmpty else { return app.patterns }
-        return app.patterns.filter {
-            $0.pattern.localizedCaseInsensitiveContains(query)
-                || $0.tools.joined(separator: " ").localizedCaseInsensitiveContains(query)
-        }
-    }
-
     var body: some View {
-        SplitScaffold(
+        TabScaffold(
             title: "Memory & Persona",
             subtitle: "april/memory · april/persona · profiles"
         ) {
-            SourceRail {
-                SourceRow(selected: selection == .profile) {
-                    selection = .profile
-                } content: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 14)
-                        Text("Persona profile")
-                            .font(Typeface.meta)
-                            .foregroundStyle(Theme.bodyText)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                }
-
-                SourceGroupLabel(text: "Patterns")
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.muted)
-                    TextField("Filter patterns", text: $query)
-                        .textFieldStyle(.plain)
-                        .font(Typeface.meta)
-                        .foregroundStyle(Theme.bodyText)
-                        .accessibilityLabel("Filter patterns")
-                }
-                .padding(.horizontal, 10)
-                .frame(minHeight: 28)
-                .fieldStyle()
-                .padding(.bottom, 4)
-
-                ForEach(filteredPatterns) { pattern in
-                    SourceRow(selected: selection == .pattern(pattern.id)) {
-                        selection = .pattern(pattern.id)
-                    } content: {
-                        HStack(spacing: 7) {
-                            Text(pattern.pattern)
-                                .font(Typeface.meta)
-                                .foregroundStyle(Theme.bodyText)
-                                .lineLimit(1)
-                            Spacer()
-                            Text("×\(pattern.occurrences)")
-                                .font(Typeface.micro)
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
-                }
-                if filteredPatterns.isEmpty {
-                    Text(app.patterns.isEmpty ? "No patterns recorded" : "No match")
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                }
-            }
-        } detail: {
-            switch selection {
+            switch app.memoryPane {
             case .profile, nil:
                 oceanKernel
             case .pattern(let id):
@@ -1452,103 +1520,97 @@ struct MemoryTabView: View {
                 }
             }
         }
-        .onAppear {
-            if case .pattern(let id) = selection,
-               !app.patterns.contains(where: { $0.id == id }) {
-                selection = .profile
-            }
-        }
     }
 
     private var oceanKernel: some View {
-        PanelCard(title: "OCEAN kernel", trailing: "local preview") {
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(app.profiles) { profile in
-                        Button(profile.name) { app.ocean = profile.ocean }
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(
+                eyebrow: "Persona · local preview",
+                title: "OCEAN kernel",
+                trailing: "temperature \(String(format: "%.2f", app.ocean.temperature))"
+            )
+            Card {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(app.profiles) { profile in
+                            Button(profile.name) { app.ocean = profile.ocean }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("Profile: \(app.profiles.first(where: { $0.ocean == app.ocean })?.name ?? "Custom")")
+                                .font(Typeface.micro)
+                                .foregroundStyle(Theme.bodyText)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.pill))
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("Profile: \(app.profiles.first(where: { $0.ocean == app.ocean })?.name ?? "Custom")")
-                            .font(Typeface.micro)
-                            .foregroundStyle(Theme.bodyText)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.muted)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .background(Capsule().fill(Theme.pill))
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Spacer()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                Spacer()
-                Text("temperature \(String(format: "%.2f", app.ocean.temperature))")
-                    .font(Typeface.meta)
-                    .foregroundStyle(Theme.accent)
-            }
 
-            ChartContainer(
-                title: "Profile",
-                description: "0–100 per trait",
-                height: 128
-            ) {
-                BarChart(data: traits.map { trait in
-                    ChartDatum(label: trait.0, value: Double(app.ocean[keyPath: trait.1]))
-                })
-            }
+                ChartContainer(
+                    title: "Profile",
+                    description: "0–100 per trait",
+                    height: 128
+                ) {
+                    BarChart(data: traits.map { trait in
+                        ChartDatum(label: trait.0, value: Double(app.ocean[keyPath: trait.1]))
+                    })
+                }
 
-            Text("Choosing a profile changes this preview only. Writing a profile changes sampling temperature and guardrails, so it needs a validated write route before it can persist.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                Text("Choosing a profile changes this preview only. Writing a profile changes sampling temperature and guardrails, so it needs a validated write route before it can persist.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     private func patternDetail(_ pattern: MemoryPattern) -> some View {
-        PanelCard(title: pattern.pattern, trailing: "×\(pattern.occurrences)") {
-            HStack(spacing: 6) {
-                Badge(text: pattern.status, variant: statusVariant(pattern.status))
-                Spacer()
-            }
-            Text(pattern.tools.joined(separator: " → "))
-                .font(Typeface.meta)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 24) {
+            DetailHeader(
+                eyebrow: "Pattern · \(pattern.status)",
+                title: pattern.pattern,
+                trailing: "×\(pattern.occurrences)"
+            )
+            Card {
+                Text(pattern.tools.joined(separator: " → "))
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            if app.runtime.isLive {
-                HStack(spacing: 12) {
-                    Button("Approve") { set(pattern, "approved") }
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.accent)
-                        .buttonStyle(.plain)
-                        .focusRing()
-                    Button("Reject") { set(pattern, "rejected") }
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .buttonStyle(.plain)
-                        .focusRing()
-                    Button("Candidate") { set(pattern, "candidate") }
-                        .font(Typeface.micro)
-                        .foregroundStyle(Theme.muted)
-                        .buttonStyle(.plain)
-                        .focusRing()
+                if app.runtime.isLive {
+                    HStack(spacing: 12) {
+                        Button("Approve") { set(pattern, "approved") }
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                        Button("Reject") { set(pattern, "rejected") }
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                        Button("Candidate") { set(pattern, "candidate") }
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                            .buttonStyle(.plain)
+                            .focusRing().actionTarget()
+                    }
                 }
-            }
 
-            Text("Fact-level memory has no read route yet; only aggregate patterns are exposed.")
-                .font(Typeface.micro)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                Text("Fact-level memory has no read route yet; only aggregate patterns are exposed.")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .animation(Motion.enabled(Motion.fade, reduce: reduceMotion), value: pattern.status)
-    }
-
-    private func statusVariant(_ status: String) -> BadgeVariant {
-        switch status {
-        case "approved", "rejected": .primary
-        default: .muted
-        }
     }
 
     private func set(_ pattern: MemoryPattern, _ status: String) {
@@ -1563,42 +1625,130 @@ struct MemoryTabView: View {
     }
 }
 
+/// The Memory rail, hosted in the shared sidebar.
+struct MemoryRail: View {
+    @Environment(AppState.self) private var app
+    @State private var query = ""
+
+    private var filteredPatterns: [MemoryPattern] {
+        guard !query.isEmpty else { return app.patterns }
+        return app.patterns.filter {
+            $0.pattern.localizedCaseInsensitiveContains(query)
+                || $0.tools.joined(separator: " ").localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SourceGroupLabel(text: "Persona")
+            SourceRow(selected: app.memoryPane == .profile) {
+                app.memoryPane = .profile
+            } content: {
+                HStack(spacing: 7) {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 14)
+                    Text("Persona profile")
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(1)
+                    Spacer()
+                }
+            }
+
+            SourceGroupHeader(text: "Patterns") {
+                Text("\(app.patterns.count)")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                TextField("Filter patterns", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(Typeface.meta)
+                    .foregroundStyle(Theme.bodyText)
+                    .accessibilityLabel("Filter patterns")
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .fieldStyle()
+            .padding(.bottom, 4)
+
+            ForEach(filteredPatterns) { pattern in
+                SourceRow(selected: app.memoryPane == .pattern(pattern.id)) {
+                    app.memoryPane = .pattern(pattern.id)
+                } content: {
+                    HStack(spacing: 7) {
+                        Text(pattern.pattern)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Theme.bodyText)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("×\(pattern.occurrences)")
+                            .font(Typeface.micro)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            if filteredPatterns.isEmpty {
+                Text(app.patterns.isEmpty ? "No patterns recorded" : "No match")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+        }
+        .onAppear {
+            if case .pattern(let id) = app.memoryPane,
+               !app.patterns.contains(where: { $0.id == id }) {
+                app.memoryPane = .profile
+            }
+        }
+    }
+}
+
 // MARK: - Code
 
 struct CodeTabView: View {
     @Environment(AppState.self) private var app
-    @State private var selectedPath = "firmware/node_arm/main.cpp"
     @State private var mode: CodeMode = .diff
     @State private var note = ""
     @State private var commentLine: Int?
 
     private var selectedDiff: DiffFile? {
-        app.diffs.first(where: { $0.path == selectedPath })
+        app.diffs.first(where: { $0.path == app.codePane })
+    }
+
+    private var selectedName: String {
+        app.codePane.split(separator: "/").last.map(String.init) ?? app.codePane
     }
 
     var body: some View {
-        if app.diffs.isEmpty {
-            FeatureScaffold(title: "Code", subtitle: "Workspace explorer · APRIL_WORKSPACE", badge: "NOT WIRED") {
-                RouteMissingCard(
-                    route: "GET /api/workspace/files",
-                    detail: "There is no file, git, or diff route. Live mode shows nothing here instead of a fixture tree."
+        TabScaffold(
+            title: "Code",
+            subtitle: "Workspace explorer · read-only",
+            badge: app.files.isEmpty ? "NOT WIRED" : nil
+        ) {
+            if app.files.isEmpty {
+                EmptyState(
+                    icon: "folder",
+                    title: "No workspace mounted",
+                    detail: "Live mode has no file, git, or diff route yet (GET /api/workspace/files). Demo mode shows the fixture tree."
                 )
-            }
-        } else {
-            SplitScaffold(
-                title: "Code",
-                subtitle: "Workspace explorer · read-only fixtures"
-            ) {
-                SourceRail {
-                    ForEach(app.files) { file in
-                        FileNodeView(file: file, selected: $selectedPath)
-                    }
-                }
-            } detail: {
+            } else {
+                DetailHeader(
+                    eyebrow: "Workspace · read-only",
+                    title: selectedName,
+                    trailing: selectedDiff.map { "+\($0.additions) −\($0.deletions)" }
+                )
+
                 HStack {
-                    Text(selectedPath)
+                    Text(app.codePane)
                         .font(Typeface.meta)
-                        .foregroundStyle(Theme.bodyText)
+                        .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                     Spacer()
                     if selectedDiff != nil {
@@ -1618,46 +1768,29 @@ struct CodeTabView: View {
     }
 
     private func diffView(_ diff: DiffFile) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("+\(diff.additions)")
-                    .foregroundStyle(Theme.accent)
-                Text("−\(diff.deletions)")
-                    .foregroundStyle(Theme.accent)
-                Spacer()
-                Text("local notes")
-                    .foregroundStyle(Theme.muted)
-            }
-            .font(Typeface.metaMedium)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-
-            Separator()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(diff.lines.enumerated()), id: \.element.id) { index, line in
-                        DiffRow(
-                            line: line,
-                            number: index + 1,
-                            commented: app.codeComments[diff.path]?.contains(where: { $0.hasPrefix("L\(index + 1):") }) ?? false,
-                            onComment: {
-                                commentLine = index + 1
-                            }
-                        )
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(diff.lines.enumerated()), id: \.element.id) { index, line in
+                    DiffRow(
+                        line: line,
+                        number: index + 1,
+                        commented: app.codeComments[diff.path]?.contains(where: { $0.hasPrefix("L\(index + 1):") }) ?? false,
+                        onComment: {
+                            commentLine = index + 1
+                        }
+                    )
                 }
-                .padding(.vertical, 4)
             }
-            .frame(maxHeight: 520)
-            .scrollIndicators(.hidden)
+            .padding(.vertical, 4)
         }
+        .frame(maxHeight: 520)
+        .scrollIndicators(.hidden)
         .cardSurface()
     }
 
     private var sourceView: some View {
         ScrollView {
-            Text(selectedPath.hasSuffix("main.cpp") ? MockData.firmwareCode : "# Fixture\n# \(selectedPath)\n\nLive workspace reads are not wired.")
+            Text(app.codePane.hasSuffix("main.cpp") ? MockData.firmwareCode : "# Fixture\n# \(app.codePane)\n\nLive workspace reads are not wired.")
                 .font(Typeface.mono)
                 .foregroundStyle(Theme.bodyText)
                 .lineSpacing(Typeface.monoLineSpacing)
@@ -1676,7 +1809,7 @@ struct CodeTabView: View {
                 Badge(text: "line \(line)", variant: .primary)
             }
             CardContent(spacing: 8) {
-                if let comments = app.codeComments[selectedPath], !comments.isEmpty {
+                if let comments = app.codeComments[app.codePane], !comments.isEmpty {
                     ForEach(comments, id: \.self) { comment in
                         Text(comment)
                             .font(Typeface.meta)
@@ -1692,15 +1825,42 @@ struct CodeTabView: View {
                     Button("Add") {
                         let prefix = commentLine.map { "L\($0): " } ?? ""
                         guard !note.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                        app.codeComments[selectedPath, default: []].append(prefix + note)
+                        app.codeComments[app.codePane, default: []].append(prefix + note)
                         note = ""
                     }
                     .font(Typeface.micro)
                     .foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
-                    .focusRing()
+                    .focusRing().actionTarget()
                     .disabled(note.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+            }
+        }
+    }
+}
+
+/// The Code rail, hosted in the shared sidebar.
+struct CodeRail: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            SourceGroupHeader(text: "Workspace") {
+                Text("read-only")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+            }
+            ForEach(app.files) { file in
+                FileNodeView(file: file, selected: app.codePane) { path in
+                    app.codePane = path
+                }
+            }
+            if app.files.isEmpty {
+                Text("No files mounted")
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
             }
         }
     }
@@ -1710,19 +1870,19 @@ private enum CodeMode: Hashable { case diff, source }
 
 private struct FileNodeView: View {
     let file: WorkspaceFile
-    @Binding var selected: String
+    let selected: String
+    let onSelect: (String) -> Void
     @State private var open = true
-    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Button {
+            SourceRow(selected: !file.isDirectory && selected == file.path) {
                 if file.isDirectory {
                     open.toggle()
                 } else {
-                    selected = file.path
+                    onSelect(file.path)
                 }
-            } label: {
+            } content: {
                 HStack(spacing: 5) {
                     if file.isDirectory {
                         Image(systemName: open ? "chevron.down" : "chevron.right")
@@ -1744,23 +1904,11 @@ private struct FileNodeView: View {
                         .lineLimit(1)
                     Spacer()
                 }
-                .padding(.horizontal, 5)
-                .frame(height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(selected == file.path ? Theme.hover : (hovering ? Theme.hover.opacity(0.5) : .clear))
-                )
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-                .animation(Motion.fade, value: hovering)
             }
-            .buttonStyle(.plain)
-            .focusRing()
-            .accessibilityAddTraits(selected == file.path ? .isSelected : [])
 
             if file.isDirectory, open {
                 ForEach(file.children) { child in
-                    FileNodeView(file: child, selected: $selected)
+                    FileNodeView(file: child, selected: selected, onSelect: onSelect)
                         .padding(.leading, 11)
                 }
             }
@@ -1803,7 +1951,7 @@ private struct DiffRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .focusRing()
+                .focusRing().actionTarget()
                 .accessibilityLabel("Comment on line \(number)")
                 .padding(.trailing, 4)
             }

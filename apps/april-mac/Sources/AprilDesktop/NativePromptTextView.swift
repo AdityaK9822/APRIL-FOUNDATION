@@ -38,7 +38,7 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.font = NSFont.systemFont(ofSize: 15)
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
-        textView.textContainerInset = NSSize(width: 0, height: 10)
+        textView.textContainerInset = NSSize(width: 0, height: 12)
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true
         textView.isVerticallyResizable = true
@@ -48,7 +48,7 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.onSend = onSend
         textView.onQueue = onQueue
         textView.onEscape = onEscape
-        textView.minSize = NSSize(width: 0, height: 48)
+        textView.minSize = NSSize(width: 0, height: 56)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: 200)
 
         scroll.documentView = textView
@@ -93,7 +93,7 @@ struct NativePromptTextView: NSViewRepresentable {
                   let container = textView.textContainer else { return }
             layout.ensureLayout(for: container)
             let used = layout.usedRect(for: container).height
-            let height = min(max(used + textView.textContainerInset.height * 2, 48), 200)
+            let height = min(max(used + textView.textContainerInset.height * 2, 56), 200)
             if abs(parent.height - height) > 0.5 {
                 DispatchQueue.main.async { [parent] in
                     if parent.height != height { parent.height = height }

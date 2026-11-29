@@ -35,10 +35,6 @@ struct AprilDesktopApp: App {
                     withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
-                Button("Toggle Live Devices") {
-                    withAnimation(Motion.enabled(Motion.overlay, reduce: reduceMotion)) { app.showLiveDevices.toggle() }
-                }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Toggle Live Logs") {
                     withAnimation(Motion.enabled(Motion.layout, reduce: reduceMotion)) { app.logsOpen.toggle() }
                 }

@@ -18,6 +18,7 @@ refuses to delete the env ones. A limb added here is a `DeviceSource`, so
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -83,6 +84,28 @@ def source_for(device: Device, timeout: float = 5.0) -> DeviceSource:
     if device.address.startswith(("http://", "https://")):
         return ESP32Devices([device], timeout=timeout)
     return SerialDevices([device], timeout=timeout)
+
+
+def serial_ports() -> List[str]:
+    """Candidate USB ttys, so nobody has to guess `/dev/cu.usbmodem1101`.
+
+    ESP32 boards enumerate as CP210x (`usbserial`/`SLAB`), CH340
+    (`wchusbserial`) or the native USB-CDC bridge (`usbmodem`); Linux exposes
+    `ttyUSB*`/`ttyACM*`.
+
+    # ponytail: the list is a glob, not a probe — opening each port to identify
+    # the board would steal it from whatever is using it. Ceiling: a board whose
+    # driver uses a name outside these patterns; type the path by hand.
+    """
+    patterns = (
+        "/dev/cu.usbmodem*",
+        "/dev/cu.usbserial*",
+        "/dev/cu.wchusbserial*",
+        "/dev/cu.SLAB*",
+        "/dev/ttyUSB*",
+        "/dev/ttyACM*",
+    )
+    return sorted({path for pattern in patterns for path in glob.glob(pattern)})
 
 
 class LimbRegistry:
@@ -258,6 +281,7 @@ def demo() -> None:
         assert [d.id for d in reg2.devices()] == ["bench-lamp"]
         assert not reg2.read("bench-lamp").ok
         assert not reg2.read("missing").ok
+        assert isinstance(serial_ports(), list)
         assert reg2.delete("bench-lamp") is True and reg2.records() == []
     print("ok: limb registry")
 

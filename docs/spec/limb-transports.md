@@ -39,8 +39,15 @@ JSON. The device is stateless between requests; APRIL polls.
 **Serial limbs** (`april/body/serial.py`, env
 `APRIL_SERIAL_DEVICES="id=/dev/cu.usbserial-*"`): NDJSON exchange over the
 tty — one JSON line in (command), one JSON line out (status). `read()` sends
-`{"cmd": "status"}`. 115200 raw mode via stdlib `termios`; USB-CDC ignores
-the baud anyway.
+`{"cmd": "status"}`. 115200 raw mode via stdlib `termios`, applied through the
+raw `ispeed`/`ospeed` struct indices (macOS has no `termios.ISPEED` constant);
+a CP210x needs that, USB-CDC ignores it. Only lines that start with `{` are
+taken as the reply, so firmware log lines can never become a status, and a
+`{"ok":false,"error":…}` line is a failed `Telemetry` carrying that reason —
+the same contract as an HTTP limb's `422`. The tty stays open for the process
+lifetime: opening an auto-reset devkit reboots it, so reopening per call would
+wipe every pin mode between polls. The reply budget is 4 s so a blocking
+`{"cmd":"scan"}` fits; a dead port drops the fd and the next call reopens it.
 
 **Reference command vocabulary** (what the bench firmware speaks, and what
 the agent is told to send):
@@ -50,6 +57,10 @@ the agent is told to send):
 {"pin": 2, "mode": "output"}     // "input", "input_pullup", "input_pulldown"
 {"pin": 2, "pwm": 0}             // 0..255, LEDC 5 kHz / 8-bit
 {"cmd": "status"}                // read only; serial read() sends this
+{"cmd": "scan"}                  // what the limb's own radio sees
+{"cmd": "wifi", "ssid": "…", "pass": "…"}  // save to NVS, reboot into http
+{"cmd": "serial"}                // USB only, radio off
+{"cmd": "forget"}                // clear NVS, reboot into the config AP
 {"pins": [{...}, {...}]}         // apply in order, stop at the first refusal
 ```
 
@@ -77,27 +88,82 @@ The vocabulary is the *firmware's* contract, not APRIL's — `write()` passes
 any dict through; the spec firmware pins the GPIO shape so bench tests are
 reproducible.
 
-**Bench firmware**: `firmware/esp32_limb/esp32_limb.ino` — one sketch, two
-modes: wifi (WebServer GET/POST) when `WIFI_SSID` is set, serial line-JSON
-mode when empty. **Wifi is station-only** (`WIFI_STA`): the limb joins the
-existing network and never hosts one, so the host keeps its own uplink — the
-LLM API call does not travel through the limb and a limb on the LAN cannot
-displace the host's internet. The AP alternative is deliberately absent: it
-only makes sense on a bench with no network at all, and then it takes the
-host's wifi with it (the host needs ethernet/tether for a cloud model, or a
-local model). It carries the **whole exposed GPIO surface** in one table
-(23 pins: 2–5, 12–19, 21–23, 25–27, 32–36, 39) with each pin's ADC channel;
-34–39 are flagged input-only and 2/5/12/15 carry their strapping caveat.
-GPIO 1/3 (UART0), 6–11 (SPI flash) and the absent 20/24 are excluded, and the
-status `reserved` string says so. ADC2 pins report their channel but no
-reading while wifi is up (ADC2 and the radio share hardware); ADC1 reports
-raw millivolts. Boot state is `input_pulldown` on drivable pins, so a limb
-never drives unknown wiring on power-up, and modes are runtime state, not
-persisted (durable desired state is §3.4). Two trust boundaries: the pin
-table is the device-side allowlist, and an optional `LIMB_TOKEN` checked
-from the query string (`http://host/?token=…` — the existing client can
-carry it in the registered address, no header plumbing) refuses everything
-else with `401`. WiFi connect/reconnect is non-blocking and both transports
+**Env registration**: `APRIL_ESP32_DEVICES` / `APRIL_SERIAL_DEVICES` are
+deployment config, read at startup.
+
+**App registration** (`april/body/limbs.py`): a file-backed registry at
+`.ade/limbs.json` (`APRIL_LIMB_REGISTRY`, `APRIL_ADE_ROOT` honored) with CRUD
+through `/api/body`. It is itself a `DeviceSource` mounted in the composition
+root beside the env sources, so a limb added at runtime is visible to
+`body_read`/`body_write` on the next call — no restart. Records carry
+`name`, `transport` (`http`/`serial`), `address`, `risk`; the id is the slug of
+the name, and `POST` refuses an id already present anywhere in the body
+(`409`), so a registry row can never shadow an env one. Deleting an env limb is
+refused with `409` — env is config, and config is edited where it lives. The
+one dispatch rule is address-shaped: `http(s)://` is an HTTP limb, anything
+else is serial (`limbs.source_for`).
+
+**Serial discovery**: `GET /api/body` also returns `ports`, the candidate USB
+ttys from `limbs.serial_ports()` — `cu.usbmodem*` (native CDC), `cu.usbserial*`
+/ `cu.wchusbserial*` / `cu.SLAB*` (CP210x, CH340), `ttyUSB*`/`ttyACM*` on
+Linux. It is a glob, not a probe: opening a port to identify a board would
+steal it from whatever holds it. The Body tab renders the list as pickable
+chips and fills the address field on switching to Serial; typing a path by
+hand stays available for a driver outside those patterns. A serial limb works
+over USB while the firmware is in wifi mode too — the sketch keeps both
+transports live.
+
+**Bench firmware**: `firmware/esp32_limb/esp32_limb.ino` — one sketch, three
+runtime states, chosen once and stored in NVS:
+
+- **config** — nothing configured yet: the limb hosts its own WPA2 AP
+  `esp32-limb-XXXX` and a dashboard at `http://192.168.4.1/` (DNS-spoofed
+  captive portal) where a phone picks **Serial** or **WiFi (HTTP)** and enters
+  the network. This is the only state that hosts a network.
+- **serial** — USB NDJSON only, radio off.
+- **http** — station mode (`WIFI_STA`): the limb joins the network and serves
+  GET/POST on `/`. USB stays live in every state.
+
+The AP is **configuration-only**, so runtime never depends on it and the host
+keeps its own uplink (the LLM API call does not travel through the limb). If a
+configured network cannot be joined, the AP reopens after 25 s so a wrong
+password or a hidden SSID is fixed from a phone instead of a reflash. The
+dashboard's `/api/state`, `/api/scan` and `/api/mode` are served only while the
+AP is up (`403` otherwise); on the runtime LAN the surface stays `/` +
+`LIMB_TOKEN`.
+
+The GPIO table is **per chip**: the classic ESP32 keeps the 23-pin surface
+(2–5, 12–19, 21–23, 25–27, 32–36, 39), while ESP32-S3/S2 exclude GPIO 26–37 —
+SPI flash plus the in-package octal PSRAM on 33–37 — and the C3 has its own
+smaller table. Reconfiguring 32–36 on an S3, as one classic table does, resets
+the board in a boot loop with no telemetry at all; that is why the table is
+split. 34–39 are input-only on the classic part, 2/5/12/15 carry their strapping
+caveat, and the `reserved` string is target-specific. ADC2 pins report their
+channel but no reading while wifi is up (ADC and radio share hardware); ADC1
+reports millivolts, and only for pins that are not driven — an ADC read retunes
+the pad, which would drop an output or PWM.
+
+Credentials live in **NVS**, set without a recompile — the dashboard page, or
+over USB: `{"cmd":"wifi","ssid":"…","pass":"…"}` saves and reboots into http,
+`{"cmd":"serial"}` drops to USB-only, `{"cmd":"forget"}` clears everything and
+reboots into the config AP. There are no compile-time credentials. The limb takes
+`esp32-limb` as its DHCP hostname and answers on `esp32-limb.local` (mDNS),
+printing the IP at boot. The radio is **2.4 GHz / WPA2 only**: an iPhone hotspot
+needs *Maximize Compatibility*, and a hotspot that advertises itself hidden
+cannot be found by name. `{"cmd":"scan"}` lists what the limb's own radio sees
+(SSID/RSSI/channel) — the honest answer to "why is it not on the network" — and
+every rejected association prints the ESP-IDF reason (15 handshake timeout,
+201 no AP found). Auto-reconnect is off on purpose: core 3.3 defaults it on and
+retries synchronously inside the disconnect event (`disconnect(); connect();`),
+which spins forever on a rejected AP and starves the loop; the sketch retries
+`begin()` every 15 s instead.
+
+Boot state is `input_pulldown` on drivable pins, so a limb never drives unknown
+wiring on power-up, and modes are runtime state, not persisted (durable desired
+state is §3.4). Two trust boundaries: the pin table is the device-side
+allowlist, and an optional `LIMB_TOKEN` checked from the query string
+(`http://host/?token=…` — the existing client can carry it in the registered
+address, no header plumbing) refuses everything else with `401`. Both transports
 stay live, so serial answers while the radio is still associating.
 
 **Agent tools** (`april/tools/builtin/body.py`): `body_read` (omit

@@ -47,14 +47,6 @@ enum TopDockTab: String, CaseIterable, Identifiable, Sendable {
 enum RuntimeMode: String, Sendable {
     case probing, live, demo
 
-    var label: String {
-        switch self {
-        case .probing: "Connecting…"
-        case .live: "127.0.0.1:8000"
-        case .demo: "Offline · Demo"
-        }
-    }
-
     var isLive: Bool { self == .live }
 }
 
@@ -390,6 +382,32 @@ struct PaletteItem: Identifiable, Sendable {
     var target: String
 }
 
+// MARK: - Rail panes
+
+/// Selections shared by the context sidebar's rail and each tab's detail.
+enum LearningPane: Hashable, Sendable {
+    case chats
+    case data
+    case reflections
+    case lesson(UUID)
+}
+
+enum WorkflowPane: Hashable, Sendable {
+    case intake
+    case pipeline(UUID)
+}
+
+enum ToolPane: Hashable, Sendable {
+    case tool(String)
+    case skill(String)
+    case server(String)
+}
+
+enum MemoryPane: Hashable, Sendable {
+    case profile
+    case pattern(Int)
+}
+
 // MARK: - App state
 
 @MainActor
@@ -401,8 +419,7 @@ final class AppState {
     var tab: TopDockTab = .home {
         didSet { pushHistory(tab) }
     }
-    var sidebarVisible = false
-    var showLiveDevices = true
+    var sidebarVisible = true
     var themeMode: ThemeMode = .dark
     var paletteOpen = false
     var logsOpen = false
@@ -417,10 +434,32 @@ final class AppState {
         didSet { UserDefaults.standard.set(workspaceLabel, forKey: "april.workspace") }
     }
     var sessionID = "default"
-    var thinkLevel = UserDefaults.standard.string(forKey: "april.thinkLevel") ?? "off" {
+    /// `default` sends no reasoning field; everything else is a level the
+    /// configured model actually advertises (`/api/intelligence`).
+    var thinkLevel = UserDefaults.standard.string(forKey: "april.thinkLevel") ?? "default" {
         didSet { UserDefaults.standard.set(thinkLevel, forKey: "april.thinkLevel") }
     }
-    var thinkEnabled: Bool { thinkLevel != "off" }
+    var intelligenceModes: [String] = ["default", "low", "medium", "high"]
+    var thinkEnabled: Bool { thinkLevel != "default" }
+
+    /// Keep the stored level only if this model offers it; otherwise Default.
+    func applyIntelligence(_ modes: [String]) {
+        let list = modes.isEmpty ? ["default"] : modes
+        intelligenceModes = list
+        if !list.contains(thinkLevel) { thinkLevel = "default" }
+    }
+
+    /// What `/api/chat` sends: `null` = provider default, bool for on/off
+    /// models, a level string for models that enumerate efforts.
+    var thinkPayload: Any {
+        switch thinkLevel {
+        case "default": return NSNull()
+        case "off": return false
+        case "on": return true
+        default: return thinkLevel
+        }
+    }
+
     var passiveLearning = UserDefaults.standard.bool(forKey: "april.passiveLearning") {
         didSet { UserDefaults.standard.set(passiveLearning, forKey: "april.passiveLearning") }
     }
@@ -446,10 +485,20 @@ final class AppState {
     var unread: Set<String> = []
     var archived: Set<String> = []
 
+    // rail selections: the context sidebar and each tab's detail share these
+    var bodyPane: String?
+    var learningPane: LearningPane? = .chats
+    var workflowPane: WorkflowPane?
+    var toolPane: ToolPane?
+    var memoryPane: MemoryPane? = .profile
+    var codePane = "firmware/node_arm/main.cpp"
+
     // data
     var devices: [ESP32DeviceNode] = []
     /// True when the runtime mounts the file-backed limb registry (add/remove).
     var limbsWired = false
+    /// USB ttys the backend detected (`/dev/cu.usbmodem*` and friends).
+    var serialPorts: [String] = []
     var deviceEvents: [RunEvent] = []
     /// Every runtime event, oldest first; the live-log sidebar renders this.
     var logs: [RunEvent] = []
@@ -523,6 +572,10 @@ final class AppState {
             llm = try await client.updateLLMSettings(
                 provider: provider, baseURL: baseURL, model: model, apiKey: apiKey
             )
+            // A model swap swaps its levels too; never hold up the sheet on it.
+            Task {
+                if let modes = try? await client.fetchIntelligence() { applyIntelligence(modes) }
+            }
             return nil
         } catch {
             return "Could not save the provider: \(error.localizedDescription)"
@@ -571,6 +624,13 @@ final class AppState {
             lastError = "Runtime connected, but a route failed: \(error.localizedDescription)"
         }
         await refreshLimbs()
+        // Provider metadata, not the boot path: a dead or slow endpoint costs
+        // the first paint nothing.
+        Task {
+            if let modes = try? await client.fetchIntelligence() {
+                applyIntelligence(modes)
+            }
+        }
     }
 
     private func loadDemo() {
@@ -608,6 +668,7 @@ final class AppState {
         do {
             let envelope = try await client.fetchLimbs()
             limbsWired = envelope.registry
+            serialPorts = envelope.ports ?? []
             devices = envelope.devices.map { Self.node($0) }
         } catch {
             limbsWired = false
@@ -970,6 +1031,9 @@ final class AppState {
 
         var assistant = ChatMessage(role: .assistant, text: "")
         assistant.isStreaming = true
+        // Seed the trace so even an instant or event-less reply keeps an
+        // inspectable "Worked for …" disclosure once it completes.
+        assistant.steps = [TurnStep(title: "Sending to the runtime")]
         messages.append(assistant)
         let assistantID = assistant.id
         isStreaming = true
@@ -977,7 +1041,7 @@ final class AppState {
         streamTask = Task { [weak self] in
             guard let self else { return }
             let stream = self.runtime.isLive
-                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID, think: self.thinkLevel == "off" ? false : self.thinkLevel)
+                ? self.client.chat(prompt: outgoing, sessionID: self.sessionID, think: self.thinkPayload)
                 : self.client.demoChat(prompt: text)
             var finalText = ""
             for await event in stream {
@@ -1013,12 +1077,14 @@ final class AppState {
                 case .done(let full):
                     self.updateMessage(assistantID) {
                         $0.text = full.isEmpty ? finalText : full
+                        self.closeTrace(&$0, title: "Replied")
                         $0.isStreaming = false
                         $0.phase = ""
                     }
                 case .failed(let message):
                     self.updateMessage(assistantID) {
                         $0.text = $0.text.isEmpty ? "The runtime returned an error." : $0.text
+                        self.closeTrace(&$0, title: "Failed", detail: message)
                         $0.isStreaming = false
                         $0.phase = ""
                         $0.activities.append(
@@ -1029,12 +1095,21 @@ final class AppState {
             }
             if Task.isCancelled {
                 self.updateMessage(assistantID) {
+                    self.closeTrace(&$0, title: "Stopped")
                     $0.isStreaming = false
                     $0.interrupted = true
                     $0.phase = ""
                 }
             }
             self.finishTurn()
+        }
+    }
+
+    /// One terminal step per turn, so a completed reply always exposes its
+    /// trace after streaming stops.
+    private func closeTrace(_ message: inout ChatMessage, title: String, detail: String = "") {
+        if message.steps.last?.title != title {
+            message.steps.append(TurnStep(title: title, detail: detail))
         }
     }
 
@@ -1448,14 +1523,26 @@ final class AppState {
                 Task { await restoreSession(session) }
             }
         case .device:
+            bodyPane = item.target
             select(.body)
         case .lesson:
+            if let lesson = lessons.first(where: { $0.cue == item.target }) {
+                learningPane = .lesson(lesson.id)
+            }
             select(.learning)
         case .workflow:
+            if let workflow = workflows.first(where: { $0.name == item.target }) {
+                workflowPane = .pipeline(workflow.id)
+            }
             select(.workflows)
-        case .tool, .skill:
+        case .tool:
+            toolPane = .tool(item.target)
+            select(.tools)
+        case .skill:
+            toolPane = .skill(item.target)
             select(.tools)
         case .file:
+            codePane = item.target
             select(.code)
         }
         paletteOpen = false

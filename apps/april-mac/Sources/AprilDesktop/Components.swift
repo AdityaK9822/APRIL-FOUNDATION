@@ -454,63 +454,97 @@ extension View {
 
 // MARK: - Border glow (Composer)
 
-/// A static full-perimeter accent border whose colours rotate around the card.
-/// Shown only for a new, still-empty session; Reduce Motion freezes the sweep
-/// and Reduce Transparency removes the effect.
+/// A permanent 1.2pt amethyst border with a purple glow that starts just
+/// outside the edge and decays inward on an inverse-log curve. The glow shows
+/// only on hover and only while `active` (a new, still-empty session).
+/// Reduce Transparency removes the glow but keeps the border.
 struct BorderGlowModifier: ViewModifier {
     var radius: CGFloat = Radius.lg
     var active: Bool = true
-    @State private var spin = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if active && !reduceTransparency {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .strokeBorder(Theme.accent.opacity(0.5), lineWidth: 2)
-                        ring(lineWidth: 5)
-                            .blur(radius: 9)
-                            .opacity(0.55)
-                        ring(lineWidth: 2)
-                    }
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.2)
                     .allowsHitTesting(false)
-                    .onAppear {
-                        guard !reduceMotion else { return }
-                        spin = true
-                    }
+            }
+            .overlay {
+                if active {
+                    HoverTrackingView { hovering = $0 }
                 }
             }
+            .overlay {
+                if active && hovering && !reduceTransparency {
+                    glow
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.fade, value: hovering)
+            .animation(Motion.fade, value: active)
     }
 
-    private func ring(lineWidth: CGFloat) -> some View {
-        Rectangle()
-            .fill(
-                AngularGradient(
-                    gradient: Gradient(stops: [
-                        .init(color: Theme.accent.opacity(0.95), location: 0.0),
-                        .init(color: Theme.accent.opacity(0.55), location: 0.06),
-                        .init(color: .clear, location: 0.16),
-                        .init(color: .clear, location: 0.84),
-                        .init(color: Theme.accent.opacity(0.55), location: 0.94),
-                        .init(color: Theme.accent.opacity(0.95), location: 1.0)
-                    ]),
-                    center: .center
+    private var glow: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: radius + 4, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.10), lineWidth: 8)
+                .blur(radius: 7)
+                .padding(-4)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.45), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.20), lineWidth: 3)
+                .blur(radius: 2)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.12), lineWidth: 7)
+                .blur(radius: 3)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.07), lineWidth: 14)
+                .blur(radius: 4)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.035), lineWidth: 26)
+                .blur(radius: 5)
+        }
+    }
+}
+
+/// Transparent hover tracker that still reports while the pointer is over
+/// embedded AppKit views (the composer's `NSTextView`). Never consumes clicks.
+private struct HoverTrackingView: NSViewRepresentable {
+    var onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: TrackingView, context: Context) {
+        nsView.onChange = onChange
+    }
+
+    final class TrackingView: NSView {
+        var onChange: ((Bool) -> Void)?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for area in trackingAreas { removeTrackingArea(area) }
+            addTrackingArea(
+                NSTrackingArea(
+                    rect: bounds,
+                    options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                    owner: self,
+                    userInfo: nil
                 )
             )
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .animation(
-                spin && !reduceMotion
-                    ? .linear(duration: 8).repeatForever(autoreverses: false)
-                    : nil,
-                value: spin
-            )
-            .mask(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(lineWidth: lineWidth)
-            )
+        }
+
+        override func mouseEntered(with event: NSEvent) { onChange?(true) }
+        override func mouseExited(with event: NSEvent) { onChange?(false) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -528,6 +562,7 @@ struct CardTitle: View {
             .font(Typeface.h3)
             .foregroundStyle(Theme.ink)
             .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -764,7 +799,7 @@ struct Tabs<Value: Hashable>: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .focusRing()
+        .focusRing().actionTarget()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -965,50 +1000,69 @@ struct PageHeader: View {
     var badge: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Typeface.title)
                     .tracking(-0.4)
                     .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Text(subtitle)
-                    .font(Typeface.ui)
+                    .font(Typeface.micro)
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
+            Spacer(minLength: 4)
             if let badge {
-                Badge(text: badge, variant: .primary)
+                Text(badge)
+                    .font(Typeface.micro)
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
             }
-            Spacer()
         }
     }
 }
 
-// MARK: - Source list (native split-pane rail)
+// MARK: - Detail header
 
-/// Sidebar-material rail; the detail pane owns the canvas.
-struct SourceRail<Content: View>: View {
-    @ViewBuilder var content: () -> Content
+/// A focused detail pane's item header: uppercase eyebrow, serif title and
+/// optional trailing meta. The same anatomy as Tools & MCP.
+struct DetailHeader: View {
+    let eyebrow: String
+    let title: String
+    var trailing: String?
+    var titleFont: Font = Typeface.assistantHeading
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
-                content()
+        VStack(alignment: .leading, spacing: 4) {
+            MicroLabel(text: eyebrow)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(titleFont)
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if let trailing {
+                    Text(trailing)
+                        .font(Typeface.meta)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
-            .padding(8)
-        }
-        .scrollIndicators(.hidden)
-        .background(Theme.canvas)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(width: 1)
         }
     }
 }
+
+// MARK: - Source list (sidebar rail)
 
 /// One selectable row in a source rail: hover, selection fill, focus ring.
 struct SourceRow<Content: View>: View {
     var selected: Bool
+    var accessibilityValue: String? = nil
     var action: () -> Void
     @ViewBuilder var content: () -> Content
     @State private var hovering = false
@@ -1021,15 +1075,30 @@ struct SourceRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(selected ? Theme.hover : (hovering ? Theme.hover.opacity(0.5) : .clear))
+                        .fill(
+                            selected
+                                ? Theme.accent.opacity(0.08)
+                                : (hovering ? Theme.hover.opacity(0.5) : .clear)
+                        )
                 )
+                .overlay(alignment: .leading) {
+                    if selected {
+                        Capsule()
+                            .fill(Theme.accent)
+                            .frame(width: 2)
+                            .padding(.vertical, 6)
+                            .padding(.leading, 3)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
                 .animation(Motion.fade, value: hovering)
         }
         .buttonStyle(.plain)
-        .focusRing()
+        .focusRing().actionTarget()
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(accessibilityValue ?? "")
     }
 }
 
@@ -1042,6 +1111,24 @@ struct SourceGroupLabel: View {
             .padding(.horizontal, 10)
             .padding(.top, 12)
             .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A rail group heading with trailing content: a count or a group action
+/// (Browse / Add). The label owns the top inset, so trailing content matches it.
+struct SourceGroupHeader<Trailing: View>: View {
+    let text: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SourceGroupLabel(text: text)
+            Spacer(minLength: 4)
+            trailing()
+                .padding(.trailing, 10)
+                .padding(.top, 12)
+        }
     }
 }
 

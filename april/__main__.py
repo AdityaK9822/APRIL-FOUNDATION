@@ -197,6 +197,10 @@ def _check_llm() -> None:
     assert native[1]["tool_name"] == "echo"
     print("ok: ollama native payload")
 
+    from april.llm import capabilities
+
+    capabilities.demo()
+
 
 def _check_events() -> None:
     bus = EventBus(max_history=10)

@@ -1,44 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// A left-to-right sheen used on in-flight status lines.
-struct ShimmerModifier: ViewModifier {
-    var active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var offset: CGFloat = -1
-
-    func body(content: Content) -> some View {
-        if !active || reduceMotion {
-            content
-        } else {
-            content
-                .overlay(
-                    LinearGradient(
-                        colors: [.clear, Color.white.opacity(0.35), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .scaleEffect(x: 0.4)
-                    .offset(x: offset * 220)
-                    .blendMode(.plusLighter)
-                    .mask(content)
-                    .allowsHitTesting(false)
-                )
-                .onAppear {
-                    withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
-                        offset = 1
-                    }
-                }
-        }
-    }
-}
-
-extension View {
-    func shimmering(_ active: Bool) -> some View {
-        modifier(ShimmerModifier(active: active))
-    }
-}
-
 /// Small telemetry sparkline, used by the device grid and the hover drawer.
 struct Sparkline: View {
     var values: [Double]
@@ -75,6 +37,16 @@ struct Sparkline: View {
                 )
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Telemetry trend")
+        .accessibilityValue(summary)
+    }
+
+    private var summary: String {
+        guard let latest = values.last else { return "No samples" }
+        let low = values.min() ?? latest
+        let high = values.max() ?? latest
+        return "\(values.count) samples, latest \(String(format: "%.1f", latest)), range \(String(format: "%.1f", low)) to \(String(format: "%.1f", high))"
     }
 
     private func areaPath(_ points: [CGPoint], height: CGFloat) -> Path {

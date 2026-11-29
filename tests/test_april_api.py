@@ -192,6 +192,25 @@ def test_llm_settings_roundtrip(tmp_path, monkeypatch):
     )
 
 
+def test_intelligence_falls_back_offline(tmp_path, monkeypatch):
+    """A bare endpoint keeps the pre-adaptive levels instead of an empty picker."""
+    from april.llm import capabilities
+
+    env = tmp_path / ".env"
+    env.write_text(
+        'OPENAI_API_BASE_URL="http://127.0.0.1:9/v1"\nOPENAI_MODEL="some/model"\n',
+        encoding="utf-8",
+    )
+    for key in ("OPENAI_API_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY", "APRIL_LLM"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(capabilities, "_catalog", {})  # no models.dev fetch
+
+    client = TestClient(create_app(_runtime(tmp_path), env_file=env))
+    body = client.get("/api/intelligence").json()
+    assert body["model"] == "some/model"
+    assert body["modes"] == ["default", "low", "medium", "high"]
+
+
 def test_learning_intake_and_settings(tmp_path):
     """Channel 1: select-to-learn route + the passive-learning toggle."""
     env = tmp_path / ".env"
@@ -455,7 +474,9 @@ def test_body_registration(tmp_path):
         )
     )
     try:
-        assert client.get("/api/body").json() == {"devices": [], "registry": True}
+        listing = client.get("/api/body").json()
+        assert listing["devices"] == [] and listing["registry"] is True
+        assert isinstance(listing["ports"], list)
 
         created = client.post(
             "/api/body",
@@ -540,3 +561,73 @@ def test_body_registration(tmp_path):
     assert plain.delete("/api/body/fake").status_code == 409
     probe = plain.post("/api/body/fake/test").json()
     assert probe["ok"] is True and "temperature" in probe["summary"]
+
+
+def test_body_serial_registration(tmp_path):
+    """Serial is a first-class registration: pty → registry → probe → write."""
+    import os
+    import pty
+    import select
+    from threading import Event, Thread
+
+    master, slave = pty.openpty()
+    stop = Event()
+
+    def device():
+        buffer = b""
+        while not stop.is_set():
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if not ready:
+                continue
+            chunk = os.read(master, 1024)
+            if not chunk:
+                continue
+            buffer += chunk
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                try:
+                    command = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                reply = json.dumps(
+                    {"gpio": {"2": "high", "34": "low"}, "echo": command}
+                ).encode()
+                os.write(master, reply + b"\n")
+
+    reader = Thread(target=device, daemon=True)
+    reader.start()
+
+    registry = LimbRegistry(tmp_path / "limbs.json")
+    body = CompositeDevices([registry])
+    client = TestClient(
+        create_app(
+            _runtime(tmp_path, devices=body),
+            registry=McpRegistry(tmp_path / "mcp.json"),
+            patterns=PatternStore(tmp_path / "patterns.db"),
+        )
+    )
+    try:
+        created = client.post(
+            "/api/body",
+            json={
+                "name": "Bench USB",
+                "transport": "serial",
+                "address": os.ttyname(slave),
+            },
+        )
+        assert created.status_code == 201, created.text
+        row = client.get("/api/body").json()["devices"][0]
+        assert row["kind"] == "serial" and row["source"] == "registry"
+
+        probe = client.post("/api/body/bench-usb/test").json()
+        assert probe["ok"] is True and '"high"' in probe["summary"]
+
+        # The same seam the agent uses; serial answers in wifi mode too.
+        wrote = body.write("bench-usb", {"pin": 2, "state": "low"})
+        assert wrote.ok and wrote.data["echo"] == {"pin": 2, "state": "low"}
+        assert client.delete("/api/body/bench-usb").json()["status"] == "deleted"
+    finally:
+        stop.set()
+        reader.join(timeout=1.0)
+        os.close(master)
+        os.close(slave)

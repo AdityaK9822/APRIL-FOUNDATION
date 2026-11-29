@@ -26,6 +26,7 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         LimbError,
         LimbRegistry,
         UnknownLimb,
+        serial_ports,
     )
     from ..tools.mcp.registry import (
         DuplicateName,
@@ -438,7 +439,11 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
     @app.get("/api/body")
     def body_list() -> dict:
         registry = _limbs()
-        registered = {row.get("id") for row in registry.records()} if registry else set()
+        try:
+            records = registry.records() if registry is not None else []
+        except LimbError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        registered = {row.get("id") for row in records}
         devices = getattr(_runtime(), "devices", None)
         rows = [
             {
@@ -452,7 +457,7 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
             }
             for device in (devices.devices() if devices is not None else [])
         ]
-        return {"devices": rows, "registry": registry is not None}
+        return {"devices": rows, "registry": registry is not None, "ports": serial_ports()}
 
     @app.post("/api/body", status_code=201)
     def body_create(body: LimbIn) -> dict:
@@ -499,6 +504,8 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
                     ),
                 )
             raise HTTPException(status_code=404, detail=f"unknown limb id: {device_id!r}")
+        except LimbError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
         return {"status": "deleted", "id": device_id}
 
     @app.post("/api/body/{device_id}/test")
@@ -576,6 +583,16 @@ def create_app(runtime=None, *, registry=None, patterns=None, env_file=None):
         except Exception:
             models = []
         return {"provider": provider, "models": models}
+
+    @app.get("/api/intelligence")
+    def intelligence() -> dict:
+        """The thinking levels this exact model offers, from the provider itself."""
+        from ..llm import capabilities
+
+        settings = _settings()
+        return capabilities.for_model(
+            settings.llm, settings.api_base_url, settings.api_key, settings.model
+        )
 
     @app.post("/api/models/pull")
     def pull_model(body: dict) -> dict:

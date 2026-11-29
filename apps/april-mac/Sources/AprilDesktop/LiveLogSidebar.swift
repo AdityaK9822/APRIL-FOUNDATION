@@ -11,7 +11,6 @@ struct LiveLogSidebar: View {
             HStack(spacing: 7) {
                 StatusDot(
                     color: app.runtime.isLive ? Theme.accent : Theme.muted,
-                    pulsing: app.runtime.isLive,
                     size: 5
                 )
                 MicroLabel(text: "Live log")
